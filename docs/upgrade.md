@@ -4,7 +4,7 @@ Pinned programs keep forwarding while the agent is down. Readiness tracks the ne
 
 ## ABI
 
-The datapath ABI version lives in the pinned `ABI` map under `/sys/fs/bpf/pertisk`. The current agent expects ABI **7**.
+The datapath ABI version lives in the pinned `ABI` map under `/sys/fs/bpf/pertisk`. The current agent expects ABI **9**.
 
 On start the agent:
 

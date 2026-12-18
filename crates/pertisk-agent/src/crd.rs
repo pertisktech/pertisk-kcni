@@ -48,7 +48,11 @@ pub async fn apply_cluster_if_present(
 
 fn apply_spec(cfg: &mut pertisk_common::Config, spec: &pertisk_api::KcniClusterSpec) {
     cfg.cluster_cidr = spec.cluster_cidr.clone();
+    cfg.cluster_cidr_v6 = spec.cluster_cidrv6.clone();
+    cfg.ipv4_enabled = spec.ipv4.enabled;
+    cfg.ipv6_enabled = spec.ipv6.enabled;
     cfg.masquerade = spec.masquerade;
+    cfg.l2_announcements = spec.l2_announcements;
     if spec.mtu != 0 {
         cfg.mtu = spec.mtu as u16;
     }
@@ -128,6 +132,7 @@ async fn apply_live_cluster(client: &Client, state: &SharedState) -> Result<()> 
     let mut guard = state.lock().await;
     guard.cfg.cluster_cidr = cfg.cluster_cidr;
     guard.cfg.masquerade = cfg.masquerade;
+    guard.cfg.l2_announcements = cfg.l2_announcements;
     if cfg.mtu != 0 {
         guard.cfg.mtu = cfg.mtu;
     }
@@ -165,9 +170,18 @@ async fn node_status(client: &Client, state: &SharedState) -> Result<(String, Kc
         .unwrap_or(false);
     let endpoint_count = guard.ipam.allocations().count() as i32;
     let pod_cidr = guard.cfg.pod_cidr.clone();
+    let pod_cidr_v6 = guard.cfg.pod_cidr_v6.clone();
     drop(guard);
     let node = client.get_node(&name).await?;
     let internal = crate::k8s::node_internal_ip_str(&node).unwrap_or_default();
+    let mut internal_ips = node_internal_ips(&node);
+    if internal_ips.is_empty() && !internal.is_empty() {
+        internal_ips.push(internal.clone());
+    }
+    let mut pod_cidrs = vec![pod_cidr.clone()];
+    if !pod_cidr_v6.is_empty() {
+        pod_cidrs.push(pod_cidr_v6);
+    }
     let generation = client
         .get_optional(&pertisk_api::cluster_path())
         .await?
@@ -178,13 +192,9 @@ async fn node_status(client: &Client, state: &SharedState) -> Result<(String, Kc
         name,
         KcniNodeStatus {
             pod_cidr: pod_cidr.clone(),
-            pod_cidrs: vec![pod_cidr],
+            pod_cidrs,
             internal_ip: internal.clone(),
-            internal_ips: if internal.is_empty() {
-                Vec::new()
-            } else {
-                vec![internal.clone()]
-            },
+            internal_ips,
             overlay_ip: internal,
             endpoint_count,
             programs_attached: attached,
@@ -252,9 +262,13 @@ pub async fn publish_endpoint(
         let guard = state.lock().await;
         guard.cfg.node_name.clone()
     };
+    let mut pod_ips = vec![alloc.ip.to_string()];
+    if let Some(ip6) = alloc.ip6 {
+        pod_ips.push(ip6.to_string());
+    }
     let status = KcniEndpointStatus {
         pod_ip: alloc.ip.to_string(),
-        pod_ips: vec![alloc.ip.to_string()],
+        pod_ips,
         node,
         mac: fmt_mac(alloc.pod_mac),
         host_if_name: pertisk_common::naming::host_veth_name(&alloc.container_id, &alloc.ifname),
@@ -509,6 +523,26 @@ fn fmt_mac(mac: [u8; 6]) -> String {
         "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
     )
+}
+
+fn node_internal_ips(node: &Value) -> Vec<String> {
+    node.pointer("/status/addresses")
+        .and_then(|v| v.as_array())
+        .map(|addrs| {
+            addrs
+                .iter()
+                .filter_map(|addr| {
+                    let typ = addr.get("type").and_then(|v| v.as_str())?;
+                    let ip = addr.get("address").and_then(|v| v.as_str())?;
+                    if typ == "InternalIP" {
+                        Some(ip.to_string())
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub async fn mark_node_not_ready(client: &Client, node_name: &str) -> Result<()> {

@@ -2,7 +2,7 @@ VERSION ?= 0.1.0
 IMAGE ?= registry.tools.thaidevops.co/pertisk-kcni
 DOCKER_BUILDER ?= pertisk-kcni-builder
 
-.PHONY: build test build-ebpf image image-push kind-up kind-down fmt clippy lab-netns helm-lint lab-kind-helm lab-kind-hardening
+.PHONY: build test build-ebpf image image-push kind-up kind-down fmt clippy lab-netns helm-lint lab-kind-helm lab-kind-hardening lab-kind-dual lab-kind-l2
 
 build:
 	cargo build --workspace --exclude pertisk-ebpf
@@ -71,3 +71,9 @@ lab-kind-helm:
 
 lab-kind-hardening:
 	./scripts/lab-kind-hardening.sh
+
+lab-kind-dual:
+	./scripts/lab-kind-dual.sh
+
+lab-kind-l2:
+	./scripts/lab-kind-l2.sh

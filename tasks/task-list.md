@@ -123,7 +123,7 @@ File: [phase-11-later.md](./phase-11-later.md)
 - [x] Generate `kcni.pertisk.io/v1alpha1` CRDs
 - [x] Wave 1: `KcniCluster`, `KcniNode`, `KcniEndpoint`
 - [x] ConfigMap fallback when `KcniCluster` is absent
-- [ ] Wave 2: `KcniNetworkPolicy` and `KcniClusterwideNetworkPolicy`
+- [x] Wave 2: `KcniNetworkPolicy` and `KcniClusterwideNetworkPolicy`
 - [ ] Wave 3–4 only with multi-pool IPAM, BGP, LB, or egress
 
 File: [phase-12-crds.md](./phase-12-crds.md)  
@@ -131,10 +131,10 @@ Design: [crd-design.md](./crd-design.md)
 
 ## Phase 13 — Dual-stack
 
-- [ ] IPv4 + IPv6 IPAM from `Node.spec.podCIDRs`
-- [ ] Dual-stack CNI addressing and routes
-- [ ] IPv6 maps, overlay, NDP, ClusterIP, NetworkPolicy
-- [ ] Dual-stack kind tests for ping, TCP, and ClusterIP
+- [x] IPv4 + IPv6 IPAM from `Node.spec.podCIDRs`
+- [x] Dual-stack CNI addressing and routes
+- [x] IPv6 maps, overlay, NDP, ClusterIP, NetworkPolicy
+- [x] Dual-stack kind tests for ping, TCP, and ClusterIP
 
 File: [phase-13-dual-stack.md](./phase-13-dual-stack.md)  
 Design: [dual-stack-design.md](./dual-stack-design.md)

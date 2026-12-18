@@ -81,7 +81,7 @@ CP_IP="$(docker exec "$CP" hostname -I | awk '{print $1}')"
 for crd in "$ROOT"/deploy/crds/*.yaml; do
   k apply -f - < "$crd"
 done
-kx wait --for=condition=Established crd/kcniclusters.kcni.pertisk.io crd/kcninodes.kcni.pertisk.io crd/kcniendpoints.kcni.pertisk.io crd/kcninetworkpolicies.kcni.pertisk.io crd/kcniclusterwidenetworkpolicies.kcni.pertisk.io --timeout=60s
+kx wait --for=condition=Established crd/kcniclusters.kcni.pertisk.io crd/kcninodes.kcni.pertisk.io crd/kcniendpoints.kcni.pertisk.io crd/kcninetworkpolicies.kcni.pertisk.io crd/kcniclusterwidenetworkpolicies.kcni.pertisk.io crd/kcniloadbalancerpools.kcni.pertisk.io crd/kcnil2announcementpolicies.kcni.pertisk.io --timeout=60s
 KUBECONFIG="$KUBECONFIG_FILE" helm upgrade --install pertisk-kcni "$ROOT/deploy/helm/pertisk-kcni" \
   --namespace kube-system \
   --values "$ROOT/deploy/helm/pertisk-kcni/values.kind.yaml" \

@@ -1,3 +1,4 @@
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -55,9 +56,12 @@ pub async fn serve(cfg: Config) -> Result<()> {
             anyhow::bail!("NODE_NAME is required in Kubernetes mode");
         }
         let client = k8s::Client::in_cluster()?;
-        cfg.pod_cidr = k8s::wait_node_cidr(&client, &cfg.node_name).await?;
         if let Err(err) = crate::crd::apply_cluster_if_present(&client, &mut cfg).await {
             warn!(error = %err, "KcniCluster read failed; using ConfigMap fallback");
+        }
+        cfg.pod_cidr = k8s::wait_node_cidr(&client, &cfg.node_name).await?;
+        if cfg.ipv6_enabled {
+            cfg.pod_cidr_v6 = k8s::wait_node_cidr6(&client, &cfg.node_name).await?;
         }
         cni_install::install(&cfg)?;
         Some(client)
@@ -87,8 +91,15 @@ pub async fn serve(cfg: Config) -> Result<()> {
         None
     };
 
-    let ipam = Ipam::open(&cfg.pod_cidr, cfg.ipam_path())
+    let mut ipam = Ipam::open(&cfg.pod_cidr, cfg.ipam_path())
         .with_context(|| format!("open IPAM for {}", cfg.pod_cidr))?;
+    if cfg.ipv6_enabled {
+        if cfg.pod_cidr_v6.is_empty() {
+            anyhow::bail!("ipv6.enabled requires an IPv6 Node.spec.podCIDRs entry");
+        }
+        ipam.enable_ipv6(&cfg.pod_cidr_v6)
+            .with_context(|| format!("open IPv6 IPAM for {}", cfg.pod_cidr_v6))?;
+    }
     let mut peers = peers::load(&cfg.peers_path())?;
     if let Ok(raw) = std::env::var("PERTISK_PEERS") {
         for peer in peers::parse_env(&raw)? {
@@ -125,7 +136,9 @@ pub async fn serve(cfg: Config) -> Result<()> {
         crate::services::sync_services(&client, &state).await?;
         crate::policy::sync_policy(&client, &state).await?;
         k8s::spawn_watches(client.clone(), cfg.node_name.clone(), Arc::clone(&state));
-        crate::crd::spawn(client, Arc::clone(&state));
+        crate::crd::spawn(client.clone(), Arc::clone(&state));
+        crate::lb::spawn(client.clone(), Arc::clone(&state));
+        crate::l2::spawn(client, Arc::clone(&state));
     }
 
     let listener = UnixListener::bind(&cfg.socket_path)
@@ -146,6 +159,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
                 _ = term.recv() => {}
                 _ = tokio::signal::ctrl_c() => {}
             }
+            let _ = crate::l2::shutdown(&client, &node_name).await;
             let _ = crate::crd::mark_node_not_ready(&client, &node_name).await;
             std::process::exit(0);
         });
@@ -188,8 +202,15 @@ pub fn add_peer_locked(state: &mut AgentState, peer: Peer) -> Result<()> {
 }
 
 pub fn del_peer_locked(state: &mut AgentState, cidr: &str) -> Result<()> {
+    let cidr6 = state
+        .peers
+        .iter()
+        .find(|p| p.cidr == cidr)
+        .map(|p| p.cidr6.clone())
+        .unwrap_or_default();
     if let Some(dp) = state.dataplane.as_mut() {
         dp.del_peer(cidr)?;
+        dp.del_peer6(&cidr6)?;
     }
     net::delete_peer_route(cidr)?;
     state.peers.retain(|p| p.cidr != cidr);
@@ -219,7 +240,7 @@ async fn reconcile(state: &mut AgentState, hub: &Hub) -> Result<()> {
             }
             if let Some(dp) = state.dataplane.as_mut() {
                 if let Err(err) =
-                    dp.attach_endpoint(&host_veth, ifindex, alloc.ip, host_mac, pod_mac)
+                    dp.attach_endpoint(&host_veth, ifindex, alloc.ip, host_mac, pod_mac, alloc.ip6)
                 {
                     hub.inc_attach_failure();
                     error!(ip = %alloc.ip, error = %err, "reconcile attach failed");
@@ -305,6 +326,29 @@ async fn handle_client(stream: UnixStream, state: SharedState, hub: Arc<Hub>) ->
     if !peer_is_root(&stream) {
         anyhow::bail!("refusing non-root client on agent socket");
     }
+    stream.readable().await?;
+    let (first, netns_fd) = recv_line_and_fd(stream.as_raw_fd())?;
+    if first.trim().is_empty() {
+        anyhow::bail!("empty agent request");
+    }
+    let first_response = match serde_json::from_str::<Request>(&first) {
+        Ok(req) => {
+            dispatch(
+                req,
+                netns_fd.as_ref().map(|fd| fd.as_raw_fd()),
+                &state,
+                &hub,
+            )
+            .await
+        }
+        Err(err) => Response::err(format!("invalid request: {err}")),
+    };
+    let mut payload = serde_json::to_vec(&first_response)?;
+    payload.push(b'\n');
+    let mut stream = stream;
+    stream.write_all(&payload).await?;
+    drop(netns_fd);
+
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     while let Some(line) = lines.next_line().await? {
@@ -312,7 +356,7 @@ async fn handle_client(stream: UnixStream, state: SharedState, hub: Arc<Hub>) ->
             continue;
         }
         let response = match serde_json::from_str::<Request>(&line) {
-            Ok(req) => dispatch(req, &state, &hub).await,
+            Ok(req) => dispatch(req, None, &state, &hub).await,
             Err(err) => Response::err(format!("invalid request: {err}")),
         };
         let mut payload = serde_json::to_vec(&response)?;
@@ -322,7 +366,40 @@ async fn handle_client(stream: UnixStream, state: SharedState, hub: Arc<Hub>) ->
     Ok(())
 }
 
-async fn dispatch(req: Request, state: &SharedState, hub: &Hub) -> Response {
+fn recv_line_and_fd(fd: RawFd) -> Result<(String, Option<OwnedFd>)> {
+    use nix::sys::socket::{recvmsg, ControlMessageOwned, MsgFlags};
+    use std::io::IoSliceMut;
+
+    let mut buf = vec![0u8; 65536];
+    let mut cmsg = nix::cmsg_space!([RawFd; 1]);
+    let (nbytes, netns_fd) = {
+        let mut iov = [IoSliceMut::new(&mut buf)];
+        let msg = recvmsg::<()>(fd, &mut iov, Some(&mut cmsg), MsgFlags::empty())
+            .context("recv agent request")?;
+        if msg.bytes == 0 {
+            anyhow::bail!("agent client closed");
+        }
+        let mut netns_fd = None;
+        for cmsg in msg.cmsgs().context("decode SCM_RIGHTS")? {
+            if let ControlMessageOwned::ScmRights(fds) = cmsg {
+                if let Some(raw) = fds.first().copied() {
+                    netns_fd = Some(unsafe { OwnedFd::from_raw_fd(raw) });
+                }
+            }
+        }
+        (msg.bytes, netns_fd)
+    };
+    let text = String::from_utf8_lossy(&buf[..nbytes]);
+    let line = text.split('\n').next().unwrap_or("").to_string();
+    Ok((line, netns_fd))
+}
+
+async fn dispatch(
+    req: Request,
+    netns_fd: Option<RawFd>,
+    state: &SharedState,
+    hub: &Hub,
+) -> Response {
     match req {
         Request::Status => {
             let guard = state.lock().await;
@@ -361,6 +438,7 @@ async fn dispatch(req: Request, state: &SharedState, hub: &Hub) -> Response {
             &container_id,
             &ifname,
             &netns,
+            netns_fd,
             &pod_namespace,
             &pod_name,
             &pod_uid,
@@ -369,7 +447,7 @@ async fn dispatch(req: Request, state: &SharedState, hub: &Hub) -> Response {
         {
             Ok(resp) => resp,
             Err(err) => {
-                error!(%container_id, %ifname, error = %err, "ADD failed");
+                error!(%container_id, %ifname, error = %format!("{err:#}"), "ADD failed");
                 Response::err(err.to_string())
             }
         },
@@ -386,7 +464,14 @@ async fn dispatch(req: Request, state: &SharedState, hub: &Hub) -> Response {
         },
         Request::AddPeer { cidr, underlay } => {
             let mut guard = state.lock().await;
-            match add_peer_locked(&mut guard, Peer { cidr, underlay }) {
+            match add_peer_locked(
+                &mut guard,
+                Peer {
+                    cidr,
+                    underlay,
+                    cidr6: String::new(),
+                },
+            ) {
                 Ok(()) => Response::ok(),
                 Err(err) => Response::err(err.to_string()),
             }
@@ -417,7 +502,7 @@ async fn dispatch(req: Request, state: &SharedState, hub: &Hub) -> Response {
             container_id,
             ifname,
             netns,
-        } => match check(state, &container_id, &ifname, &netns).await {
+        } => match check(state, &container_id, &ifname, &netns, netns_fd).await {
             Ok(resp) => resp,
             Err(err) => Response::err(err.to_string()),
         },
@@ -458,12 +543,18 @@ async fn add(
     container_id: &str,
     ifname: &str,
     netns: &str,
+    netns_fd: Option<RawFd>,
     pod_namespace: &str,
     pod_name: &str,
     pod_uid: &str,
 ) -> Result<Response> {
     let mut guard = state.lock().await;
     let ip = guard.ipam.allocate(container_id, ifname)?;
+    let ip6 = if guard.cfg.ipv6_enabled {
+        Some(guard.ipam.allocate_v6(container_id, ifname)?)
+    } else {
+        None
+    };
     if !pod_name.is_empty() || !pod_uid.is_empty() {
         guard
             .ipam
@@ -471,9 +562,15 @@ async fn add(
     }
     let prefix = guard.ipam.prefix();
     let gateway = guard.ipam.gateway();
+    let prefix6 = guard.ipam.prefix6();
+    let gateway6 = guard.ipam.gateway6();
     let mtu = guard.cfg.mtu;
     let host_veth = pertisk_common::naming::host_veth_name(container_id, ifname);
-    if let Err(err) = net::setup_veth(netns, ifname, &host_veth, ip, prefix, gateway, mtu).await {
+    if let Err(err) = net::setup_veth(
+        netns, netns_fd, ifname, &host_veth, ip, prefix, gateway, mtu, ip6, prefix6, gateway6,
+    )
+    .await
+    {
         let _ = guard.ipam.release(container_id, ifname);
         let _ = net::teardown_veth(&host_veth).await;
         return Err(err);
@@ -481,16 +578,16 @@ async fn add(
     if guard.dataplane.is_some() {
         let ifindex = net::link_index(&host_veth).await?;
         let host_mac = net::iface_mac(&host_veth).unwrap_or([0; 6]);
-        let pod_mac = net::iface_mac_in_netns(netns, ifname)
+        let pod_mac = net::iface_mac_in_netns(netns, netns_fd, ifname)
             .await
             .unwrap_or([0; 6]);
         guard
             .ipam
             .record_endpoint(container_id, ifname, ifindex, host_mac, pod_mac)?;
         if let Some(dp) = guard.dataplane.as_mut() {
-            if let Err(err) = dp.attach_endpoint(&host_veth, ifindex, ip, host_mac, pod_mac) {
+            if let Err(err) = dp.attach_endpoint(&host_veth, ifindex, ip, host_mac, pod_mac, ip6) {
                 hub.inc_attach_failure();
-                let _ = dp.detach_endpoint(ifindex, Some(ip));
+                let _ = dp.detach_endpoint(ifindex, Some(ip), ip6);
                 let _ = guard.ipam.release(container_id, ifname);
                 let _ = net::teardown_veth(&host_veth).await;
                 return Err(err);
@@ -528,6 +625,9 @@ async fn add(
     resp.ip = Some(ip);
     resp.prefix = Some(prefix);
     resp.gateway = Some(gateway);
+    resp.ip6 = ip6;
+    resp.prefix6 = ip6.map(|_| 128);
+    resp.gateway6 = gateway6;
     resp.mtu = Some(mtu);
     resp.host_veth = Some(host_veth);
     Ok(resp)
@@ -542,6 +642,7 @@ async fn del(
     let mut guard = state.lock().await;
     let host_veth = pertisk_common::naming::host_veth_name(container_id, ifname);
     let ip = guard.ipam.get(container_id, ifname);
+    let ip6 = guard.ipam.get_v6(container_id, ifname);
     let stored = guard
         .ipam
         .allocations()
@@ -558,7 +659,7 @@ async fn del(
         .unwrap_or_default();
     if let Some(dp) = guard.dataplane.as_mut() {
         let ifindex = net::link_index(&host_veth).await.unwrap_or(stored_ifindex);
-        dp.detach_endpoint(ifindex, ip)?;
+        dp.detach_endpoint(ifindex, ip, ip6)?;
     }
     net::teardown_veth(&host_veth).await?;
     let _ = guard.ipam.release(container_id, ifname)?;
@@ -579,6 +680,7 @@ async fn check(
     container_id: &str,
     ifname: &str,
     netns: &str,
+    netns_fd: Option<RawFd>,
 ) -> Result<Response> {
     let guard = state.lock().await;
     let Some(alloc) = guard.ipam.allocation(container_id, ifname).cloned() else {
@@ -595,15 +697,24 @@ async fn check(
         }
     }
     if !netns.is_empty() {
-        let has_ip = net::iface_has_ipv4_in_netns(netns, ifname, alloc.ip).await?;
+        let has_ip = net::iface_has_ipv4_in_netns(netns, netns_fd, ifname, alloc.ip).await?;
         if !has_ip {
             anyhow::bail!("pod interface {ifname} missing {}", alloc.ip);
+        }
+        if let Some(ip6) = alloc.ip6 {
+            let has_ip6 = net::iface_has_ipv6_in_netns(netns, netns_fd, ifname, ip6).await?;
+            if !has_ip6 {
+                anyhow::bail!("pod interface {ifname} missing {ip6}");
+            }
         }
     }
     let mut resp = Response::ok();
     resp.ip = Some(alloc.ip);
     resp.prefix = Some(guard.ipam.prefix());
     resp.gateway = Some(guard.ipam.gateway());
+    resp.ip6 = alloc.ip6;
+    resp.prefix6 = alloc.ip6.map(|_| 128);
+    resp.gateway6 = guard.ipam.gateway6();
     Ok(resp)
 }
 

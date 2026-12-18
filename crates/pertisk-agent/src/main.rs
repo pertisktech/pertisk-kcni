@@ -3,10 +3,13 @@ mod cni_install;
 mod crd;
 mod health;
 mod k8s;
+mod l2;
+mod lb;
 mod net;
 mod observe;
 mod peers;
 mod policy;
+mod selector;
 mod server;
 mod services;
 

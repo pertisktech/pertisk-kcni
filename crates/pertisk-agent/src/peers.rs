@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct Peer {
     pub cidr: String,
     pub underlay: Ipv4Addr,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cidr6: String,
 }
 
 pub fn load(path: &Path) -> Result<Vec<Peer>> {
@@ -42,6 +44,7 @@ pub fn parse_env(raw: &str) -> Result<Vec<Peer>> {
         peers.push(Peer {
             cidr: cidr.trim().to_string(),
             underlay: underlay.trim().parse()?,
+            cidr6: String::new(),
         });
     }
     Ok(peers)

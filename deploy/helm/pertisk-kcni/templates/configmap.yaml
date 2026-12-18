@@ -8,7 +8,11 @@ metadata:
 data:
   PERTISK_LOG: {{ .Values.config.logLevel | quote }}
   PERTISK_CLUSTER_CIDR: {{ .Values.config.clusterCIDR | quote }}
+  PERTISK_CLUSTER_CIDR_V6: {{ .Values.config.clusterCIDRv6 | quote }}
+  PERTISK_IPV4: {{ ternary "1" "0" .Values.config.ipv4.enabled | quote }}
+  PERTISK_IPV6: {{ ternary "1" "0" .Values.config.ipv6.enabled | quote }}
   PERTISK_MASQUERADE: {{ ternary "1" "0" .Values.config.masquerade | quote }}
+  PERTISK_L2: {{ ternary "1" "0" .Values.config.l2Announcements | quote }}
   PERTISK_MTU: {{ .Values.config.mtu | quote }}
   PERTISK_CNI_EXCLUSIVE: {{ ternary "1" "0" .Values.cni.exclusive | quote }}
   PERTISK_CNI_BIN_DST: {{ printf "%s/pertisk-cni" .Values.cni.binPath | quote }}

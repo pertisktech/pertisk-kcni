@@ -1,6 +1,6 @@
 # CRD design
 
-**Status:** Wave 1 implemented. Remaining waves are [phase-12-crds.md](./phase-12-crds.md).  
+**Status:** Wave 1 and Wave 2 implemented. Remaining waves are [phase-12-crds.md](./phase-12-crds.md).  
 **API group:** `kcni.pertisk.io`  
 **First version:** `v1alpha1`
 

@@ -41,7 +41,7 @@ Useful series: `pertisk_endpoints`, `pertisk_attach_failures_total`, `pertisk_dr
 - DaemonSet pod not running: `kubectl -n kube-system get ds,pod -l app.kubernetes.io/name=pertisk-kcni`
 - `/readyz` stays 503 until eBPF load, pin, and socket bind succeed, and while `/sys/fs/bpf` is not a bpf mount. In Kubernetes mode a missing eBPF object fails startup.
 - CNI config missing: agent writes `/etc/cni/net.d/05-pertisk-kcni.conflist`. Check `PERTISK_CNI_*` and the node `loopback` plugin.
-- ABI mismatch after an upgrade: agent logs `pinned map ABI`. Delete `/sys/fs/bpf/pertisk` and restart the agent. Map ABI is v7 (`MASQ_FWD`, `MASQ_REV`, `IFACE_ADDR`, `from_uplink`, `to_uplink`).
+- ABI mismatch after an upgrade: agent logs `pinned map ABI`. Delete `/sys/fs/bpf/pertisk` and restart the agent. Map ABI is v8 (IPv6 maps beside the IPv4 ABI).
 - Pod cannot reach an address outside the cluster CIDR: confirm `PERTISK_MASQUERADE=1`, the agent log line `attached masquerade path`, and that the egress interface has an IPv4 address.
 - kube-proxy replacement needs `k8sServiceHost` set to a reachable API address.
 
@@ -65,6 +65,7 @@ Useful series: `pertisk_endpoints`, `pertisk_attach_failures_total`, `pertisk_dr
 - `pertiskctl status` lists overlay ifindexes. `pertisk_overlay_peers` should match remote nodes.
 - Routes live in the `ROUTES` map. Kubernetes mode programs peers from Node InternalIP.
 - `tunnel` drops: Geneve encap or overlay ifindex failed. MTU is underlay minus 50.
+- If tcpdump on the destination Pod shows the request and the Pod never replies, check that `from_overlay` sets `PACKET_HOST` before `bpf_redirect_peer`. Overlay frames otherwise keep `PACKET_OTHERHOST` and `ip_rcv` drops them with drop counters still at 0.
 - If the remote agent is down, pinned overlay programs keep forwarding. A missing peer fails closed.
 
 ## ClusterIP fails

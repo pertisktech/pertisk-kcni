@@ -13,6 +13,9 @@ pub const NODE_PLURAL: &str = "kcninodes";
 pub const ENDPOINT_PLURAL: &str = "kcniendpoints";
 pub const NETWORK_POLICY_PLURAL: &str = "kcninetworkpolicies";
 pub const CLUSTERWIDE_NETWORK_POLICY_PLURAL: &str = "kcniclusterwidenetworkpolicies";
+pub const LOAD_BALANCER_POOL_PLURAL: &str = "kcniloadbalancerpools";
+pub const L2_ANNOUNCEMENT_POLICY_PLURAL: &str = "kcnil2announcementpolicies";
+pub const L2_LOAD_BALANCER_CLASS: &str = "kcni.pertisk.io/l2";
 
 pub const IDENTITY_UNKNOWN: u32 = 0;
 pub const IDENTITY_HOST: u32 = 1;
@@ -268,12 +271,28 @@ pub fn clusterwide_network_policies_path() -> String {
     format!("/apis/{GROUP}/{VERSION}/{CLUSTERWIDE_NETWORK_POLICY_PLURAL}")
 }
 
+pub fn load_balancer_pools_path() -> String {
+    format!("/apis/{GROUP}/{VERSION}/{LOAD_BALANCER_POOL_PLURAL}")
+}
+
+pub fn l2_announcement_policies_path() -> String {
+    format!("/apis/{GROUP}/{VERSION}/{L2_ANNOUNCEMENT_POLICY_PLURAL}")
+}
+
+pub fn l2_lease_name(namespace: &str, service: &str, family: &str) -> String {
+    format!("kcni-l2-{namespace}-{service}-{family}")
+}
+
 pub fn validate_cluster_spec(spec: &KcniClusterSpec) -> Result<(), String> {
     if !spec.ipv4.enabled {
-        return Err("ipv4.enabled must stay true until dual-stack ships".into());
+        return Err("ipv4.enabled must stay true; IPv6 single-stack is a follow-up".into());
     }
-    if spec.ipv6.enabled {
-        return Err("ipv6.enabled is Phase 13".into());
+    if spec.ipv6.enabled
+        && (spec.cluster_cidrv6.is_empty()
+            || !spec.cluster_cidrv6.contains('/')
+            || !spec.cluster_cidrv6.contains(':'))
+    {
+        return Err("clusterCIDRv6 must be an IPv6 CIDR when ipv6.enabled is true".into());
     }
     if spec.cluster_cidr.is_empty() || !spec.cluster_cidr.contains('/') {
         return Err("clusterCIDR must be an IPv4 CIDR".into());
@@ -289,9 +308,6 @@ pub fn validate_cluster_spec(spec: &KcniClusterSpec) -> Result<(), String> {
     }
     if spec.policy_enforcement != "Default" {
         return Err("policyEnforcement must be Default in this release".into());
-    }
-    if spec.l2_announcements {
-        return Err("l2Announcements is Phase 14".into());
     }
     Ok(())
 }
@@ -361,12 +377,44 @@ mod tests {
     }
 
     #[test]
+    fn ipv6_requires_cluster_cidrv6() {
+        let spec = KcniClusterSpec {
+            ipv6: Family { enabled: true },
+            ..KcniClusterSpec::default()
+        };
+        assert!(validate_cluster_spec(&spec).is_err());
+        let spec = KcniClusterSpec {
+            ipv6: Family { enabled: true },
+            cluster_cidrv6: "fd00:244::/48".into(),
+            ..KcniClusterSpec::default()
+        };
+        validate_cluster_spec(&spec).unwrap();
+    }
+
+    #[test]
     fn native_routing_is_rejected() {
         let spec = KcniClusterSpec {
             routing_mode: "Native".into(),
             ..KcniClusterSpec::default()
         };
         assert!(validate_cluster_spec(&spec).is_err());
+    }
+
+    #[test]
+    fn l2_announcements_can_be_enabled() {
+        let spec = KcniClusterSpec {
+            l2_announcements: true,
+            ..KcniClusterSpec::default()
+        };
+        validate_cluster_spec(&spec).unwrap();
+    }
+
+    #[test]
+    fn l2_lease_name_includes_family() {
+        assert_eq!(
+            l2_lease_name("default", "web", "ipv4"),
+            "kcni-l2-default-web-ipv4"
+        );
     }
 
     #[test]

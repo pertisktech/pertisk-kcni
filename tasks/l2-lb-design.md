@@ -104,7 +104,7 @@ LAN client
         → backend Pod (same node or overlay)
 ```
 
-The VIP is not assigned as a primary address on every node. The leader may add a local route or rely on the eBPF program attached to the announced interface to catch VIP traffic. Record the chosen method at implementation time; both must survive agent restart.
+The VIP is not assigned as a primary address on every node. Implementation assigns the VIP as a local `/32` (IPv4) or `/128` (IPv6) on the leader's announced interface. The kernel then answers ARP/NDP, and TC ingress on that NIC DNATs the VIP to a backend. Agent restart restores the address while the Lease is held.
 
 Return traffic from backends uses the existing Service reverse path. Direct Server Return is out of scope for v1.
 

@@ -22,11 +22,25 @@ ConfigMap fallback: `helm install --skip-crds --set crds.createCluster=false`. T
 
 Agents read `KcniCluster.spec` and write node and endpoint status. They do not edit cluster spec. One agent (the lexicographically first node name) writes `KcniCluster.status`.
 
-Invalid spec sets `ConfigAccepted=False` and leaves the last good datapath config in place. `routingMode: Native`, IPv6, VXLAN, and L2 announcements stay rejected until those datapaths ship.
+Invalid spec sets `ConfigAccepted=False` and leaves the last good datapath config in place. `routingMode: Native`, VXLAN, and L2 announcements stay rejected until those datapaths ship. Dual-stack is accepted when `ipv6.enabled` is true and `clusterCIDRv6` is set. `KcniNode.status` publishes `podCIDRs` and `internalIPs`. `KcniEndpoint.status` publishes `podIPs`.
 
 Inspect:
 
 ```bash
 kubectl get kc,kn
 kubectl get ke -A
+```
+
+## Wave 2
+
+| Kind | Short name | Role |
+| --- | --- | --- |
+| `KcniNetworkPolicy` | `knp` | Namespaced policy compiled with `NetworkPolicy` |
+| `KcniClusterwideNetworkPolicy` | `kcnp` | Cluster-wide policy compiled into the same maps |
+
+`NetworkPolicy` stays supported. Agents watch all three and program one policy map set. A compile error keeps the last good maps.
+
+```bash
+kubectl get knp -A
+kubectl get kcnp
 ```

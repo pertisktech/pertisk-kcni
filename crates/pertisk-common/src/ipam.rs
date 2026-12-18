@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,8 @@ pub struct Allocation {
     pub ifname: String,
     pub ip: Ipv4Addr,
     #[serde(default)]
+    pub ip6: Option<Ipv6Addr>,
+    #[serde(default)]
     pub ifindex: u32,
     #[serde(default)]
     pub host_mac: [u8; 6],
@@ -40,7 +42,17 @@ pub struct Allocation {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DiskState {
     cidr: String,
+    #[serde(default)]
+    cidr6: String,
     allocations: Vec<Allocation>,
+}
+
+#[derive(Clone, Debug)]
+struct Ipv6Pool {
+    cidr: String,
+    network: u128,
+    prefix: u8,
+    gateway: Ipv6Addr,
 }
 
 #[derive(Debug)]
@@ -52,6 +64,7 @@ pub struct Ipam {
     broadcast: Ipv4Addr,
     path: PathBuf,
     by_key: BTreeMap<String, Allocation>,
+    v6: Option<Ipv6Pool>,
 }
 
 impl Ipam {
@@ -66,9 +79,25 @@ impl Ipam {
             broadcast,
             path,
             by_key: BTreeMap::new(),
+            v6: None,
         };
         ipam.load()?;
         Ok(ipam)
+    }
+
+    pub fn enable_ipv6(&mut self, cidr6: &str) -> Result<(), IpamError> {
+        let pool = parse_cidr6(cidr6)?;
+        if let Some(existing) = self.v6.as_ref() {
+            if existing.cidr != pool.cidr {
+                return Err(IpamError::InvalidCidr(format!(
+                    "IPv6 CIDR {} does not match {}",
+                    existing.cidr, pool.cidr
+                )));
+            }
+        }
+        self.v6 = Some(pool);
+        self.persist()?;
+        Ok(())
     }
 
     pub fn gateway(&self) -> Ipv4Addr {
@@ -77,6 +106,18 @@ impl Ipam {
 
     pub fn prefix(&self) -> u8 {
         self.prefix
+    }
+
+    pub fn gateway6(&self) -> Option<Ipv6Addr> {
+        self.v6.as_ref().map(|p| p.gateway)
+    }
+
+    pub fn prefix6(&self) -> Option<u8> {
+        self.v6.as_ref().map(|p| p.prefix)
+    }
+
+    pub fn cidr6(&self) -> Option<&str> {
+        self.v6.as_ref().map(|p| p.cidr.as_str())
     }
 
     pub fn allocate(&mut self, container_id: &str, ifname: &str) -> Result<Ipv4Addr, IpamError> {
@@ -89,6 +130,7 @@ impl Ipam {
             container_id: container_id.to_string(),
             ifname: ifname.to_string(),
             ip,
+            ip6: None,
             ifindex: 0,
             host_mac: [0; 6],
             pod_mac: [0; 6],
@@ -99,6 +141,28 @@ impl Ipam {
         self.by_key.insert(key, alloc);
         self.persist()?;
         Ok(ip)
+    }
+
+    pub fn allocate_v6(&mut self, container_id: &str, ifname: &str) -> Result<Ipv6Addr, IpamError> {
+        let key = alloc_key(container_id, ifname);
+        if let Some(existing) = self.by_key.get(&key).and_then(|a| a.ip6) {
+            return Ok(existing);
+        }
+        if !self.by_key.contains_key(&key) {
+            return Err(IpamError::InvalidCidr("allocate IPv4 before IPv6".into()));
+        }
+        let ip6 = self.next_free_v6()?;
+        if let Some(alloc) = self.by_key.get_mut(&key) {
+            alloc.ip6 = Some(ip6);
+        }
+        self.persist()?;
+        Ok(ip6)
+    }
+
+    pub fn get_v6(&self, container_id: &str, ifname: &str) -> Option<Ipv6Addr> {
+        self.by_key
+            .get(&alloc_key(container_id, ifname))
+            .and_then(|a| a.ip6)
     }
 
     pub fn release(
@@ -198,6 +262,34 @@ impl Ipam {
         Err(IpamError::Exhausted)
     }
 
+    fn next_free_v6(&self) -> Result<Ipv6Addr, IpamError> {
+        let pool = self
+            .v6
+            .as_ref()
+            .ok_or_else(|| IpamError::InvalidCidr("IPv6 IPAM is disabled".into()))?;
+        let used: Vec<u128> = self
+            .by_key
+            .values()
+            .filter_map(|a| a.ip6.map(u128::from))
+            .collect();
+        let host_bits = 128u32.saturating_sub(u32::from(pool.prefix));
+        let limit = if host_bits >= 16 {
+            65536u128
+        } else {
+            1u128 << host_bits
+        };
+        for offset in 2..limit {
+            let candidate = pool.network.saturating_add(offset);
+            if candidate == u128::from(pool.gateway) {
+                continue;
+            }
+            if !used.contains(&candidate) {
+                return Ok(Ipv6Addr::from(candidate));
+            }
+        }
+        Err(IpamError::Exhausted)
+    }
+
     fn load(&mut self) -> Result<(), IpamError> {
         if !self.path.exists() {
             return Ok(());
@@ -209,6 +301,16 @@ impl Ipam {
                 "state CIDR {} does not match {}",
                 disk.cidr, self.cidr
             )));
+        }
+        if let Some(pool) = self.v6.as_ref() {
+            if !disk.cidr6.is_empty() && disk.cidr6 != pool.cidr {
+                return Err(IpamError::InvalidCidr(format!(
+                    "state IPv6 CIDR {} does not match {}",
+                    disk.cidr6, pool.cidr
+                )));
+            }
+        } else if !disk.cidr6.is_empty() {
+            self.v6 = Some(parse_cidr6(&disk.cidr6)?);
         }
         for alloc in disk.allocations {
             self.by_key
@@ -223,6 +325,7 @@ impl Ipam {
         }
         let disk = DiskState {
             cidr: self.cidr.clone(),
+            cidr6: self.v6.as_ref().map(|p| p.cidr.clone()).unwrap_or_default(),
             allocations: self.by_key.values().cloned().collect(),
         };
         let tmp = self.path.with_extension("json.tmp");
@@ -258,6 +361,33 @@ fn parse_cidr(cidr: &str) -> Result<(u32, u8, Ipv4Addr, Ipv4Addr), IpamError> {
     let broadcast = network | !mask;
     let gateway = Ipv4Addr::from(network + 1);
     Ok((network, prefix, gateway, Ipv4Addr::from(broadcast)))
+}
+
+fn parse_cidr6(cidr: &str) -> Result<Ipv6Pool, IpamError> {
+    let (addr, prefix) = cidr
+        .split_once('/')
+        .ok_or_else(|| IpamError::InvalidCidr(cidr.to_string()))?;
+    let ip: Ipv6Addr = addr
+        .parse()
+        .map_err(|_| IpamError::InvalidCidr(cidr.to_string()))?;
+    let prefix: u8 = prefix
+        .parse()
+        .map_err(|_| IpamError::InvalidCidr(cidr.to_string()))?;
+    if prefix == 0 || prefix > 126 {
+        return Err(IpamError::InvalidCidr(cidr.to_string()));
+    }
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u128::MAX << (128 - prefix)
+    };
+    let network = u128::from(ip) & mask;
+    Ok(Ipv6Pool {
+        cidr: cidr.to_string(),
+        network,
+        prefix,
+        gateway: Ipv6Addr::from(network + 1),
+    })
 }
 
 #[cfg(test)]
@@ -330,6 +460,27 @@ mod tests {
         assert!(!seen.contains(&Ipv4Addr::new(10, 244, 0, 1)));
         assert!(!seen.contains(&Ipv4Addr::new(10, 244, 0, 7)));
         assert!(ipam.allocate("full", "eth0").is_err());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn allocate_v6_is_idempotent_and_persists() {
+        let path = temp_path();
+        let mut ipam = Ipam::open("10.244.0.0/24", &path).unwrap();
+        ipam.enable_ipv6("fd00:244:0:1::/64").unwrap();
+        let v4 = ipam.allocate("c1", "eth0").unwrap();
+        let first = ipam.allocate_v6("c1", "eth0").unwrap();
+        assert_eq!(v4, Ipv4Addr::new(10, 244, 0, 2));
+        assert_eq!(first, "fd00:244:0:1::2".parse::<Ipv6Addr>().unwrap());
+        assert_eq!(ipam.allocate_v6("c1", "eth0").unwrap(), first);
+        assert_eq!(ipam.gateway6(), Some("fd00:244:0:1::1".parse().unwrap()));
+        drop(ipam);
+
+        let mut reloaded = Ipam::open("10.244.0.0/24", &path).unwrap();
+        reloaded.enable_ipv6("fd00:244:0:1::/64").unwrap();
+        assert_eq!(reloaded.get_v6("c1", "eth0"), Some(first));
+        reloaded.release("c1", "eth0").unwrap();
+        assert_eq!(reloaded.get_v6("c1", "eth0"), None);
         let _ = fs::remove_file(path);
     }
 }

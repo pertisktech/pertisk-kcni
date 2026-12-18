@@ -64,11 +64,11 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 
 ## Wave 2 — policy CRDs
 
-- [ ] Add `KcniNetworkPolicy` and `KcniClusterwideNetworkPolicy` types and CRDs
-- [ ] Watch them beside `NetworkPolicy`
-- [ ] Compile all three into one policy map set
-- [ ] Keep last good maps on compile error
-- [ ] Tests: namespaced CRD allow/deny; clusterwide default deny; mix with `NetworkPolicy`
+- [x] Add `KcniNetworkPolicy` and `KcniClusterwideNetworkPolicy` types and CRDs
+- [x] Watch them beside `NetworkPolicy`
+- [x] Compile all three into one policy map set
+- [x] Keep last good maps on compile error
+- [x] Tests: namespaced CRD allow/deny; clusterwide default deny; mix with `NetworkPolicy`
 
 ## Wave 3 — IP pools (optional)
 
@@ -80,7 +80,7 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 ## Wave 4 — later features
 
 - [ ] Add BGP and egress gateway CRDs only with those datapaths
-- [ ] Add `KcniLoadBalancerPool` and `KcniL2AnnouncementPolicy` in Phase 14
+- [x] Add `KcniLoadBalancerPool` and `KcniL2AnnouncementPolicy` in Phase 14
 - [ ] Keep overlay MVP working when those kinds are absent
 
 ## Tests

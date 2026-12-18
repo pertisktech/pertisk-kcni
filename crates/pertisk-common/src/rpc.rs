@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -125,6 +125,12 @@ pub struct Response {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gateway: Option<Ipv4Addr>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub ip6: Option<Ipv6Addr>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefix6: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway6: Option<Ipv6Addr>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mtu: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_veth: Option<String>,
@@ -170,6 +176,9 @@ impl Response {
             ip: None,
             prefix: None,
             gateway: None,
+            ip6: None,
+            prefix6: None,
+            gateway6: None,
             mtu: None,
             host_veth: None,
             version: Some(crate::VERSION.to_string()),
@@ -208,6 +217,7 @@ pub fn drop_reason_name(reason: u32) -> &'static str {
         crate::DROP_SERVICE => "service",
         crate::DROP_POLICY => "policy",
         crate::DROP_MASQ => "masq",
+        crate::DROP_EXT => "ext",
         _ => "other",
     }
 }

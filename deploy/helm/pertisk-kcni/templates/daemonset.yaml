@@ -21,6 +21,7 @@ spec:
         app.kubernetes.io/name: {{ include "pertisk-kcni.name" . }}
     spec:
       hostNetwork: true
+      hostPID: true
       dnsPolicy: ClusterFirstWithHostNet
       priorityClassName: {{ .Values.agent.priorityClassName | quote }}
       serviceAccountName: {{ include "pertisk-kcni.serviceAccountName" . }}
@@ -73,11 +74,31 @@ spec:
                 configMapKeyRef:
                   name: pertisk-kcni-config
                   key: PERTISK_CLUSTER_CIDR
+            - name: PERTISK_CLUSTER_CIDR_V6
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_CLUSTER_CIDR_V6
+            - name: PERTISK_IPV4
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_IPV4
+            - name: PERTISK_IPV6
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_IPV6
             - name: PERTISK_MASQUERADE
               valueFrom:
                 configMapKeyRef:
                   name: pertisk-kcni-config
                   key: PERTISK_MASQUERADE
+            - name: PERTISK_L2
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_L2
             {{- if ne (int .Values.config.mtu) 0 }}
             - name: PERTISK_MTU
               value: {{ .Values.config.mtu | quote }}
@@ -121,10 +142,10 @@ spec:
               mountPath: {{ .Values.agent.hostPaths.ipam }}
             - name: netns
               mountPath: /var/run/netns
-              mountPropagation: HostToContainer
+              mountPropagation: Bidirectional
             - name: netns-run
               mountPath: /run/netns
-              mountPropagation: HostToContainer
+              mountPropagation: Bidirectional
             - name: modules
               mountPath: /lib/modules
               readOnly: true

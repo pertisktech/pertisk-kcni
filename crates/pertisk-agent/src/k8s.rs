@@ -78,6 +78,11 @@ impl Client {
             .await
     }
 
+    pub async fn put_json(&self, path: &str, body: &Value) -> Result<Value> {
+        self.send_json(reqwest::Method::PUT, path, body, "application/json")
+            .await
+    }
+
     pub async fn patch_json(&self, path: &str, body: &Value) -> Result<Value> {
         self.send_json(
             reqwest::Method::PATCH,
@@ -165,6 +170,25 @@ pub async fn wait_node_cidr(client: &Client, node_name: &str) -> Result<String> 
                     return Ok(cidr);
                 }
                 warn!(node = node_name, "Node.spec.podCIDR is empty; waiting");
+            }
+            Err(err) => warn!(error = %err, "read local Node failed"),
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+pub async fn wait_node_cidr6(client: &Client, node_name: &str) -> Result<String> {
+    loop {
+        match client.get_node(node_name).await {
+            Ok(node) => {
+                if let Some(cidr) = node_ipv6_cidr(&node) {
+                    info!(node = node_name, %cidr, "using Node.spec.podCIDRs IPv6");
+                    return Ok(cidr);
+                }
+                warn!(
+                    node = node_name,
+                    "Node.spec.podCIDRs has no IPv6 block; waiting"
+                );
             }
             Err(err) => warn!(error = %err, "read local Node failed"),
         }
@@ -505,8 +529,32 @@ async fn apply_node(
     let Some(underlay) = node_internal_ip(node) else {
         return Ok(());
     };
-    crate::server::add_peer_locked(state, Peer { cidr, underlay })?;
+    let cidr6 = if state.cfg.ipv6_enabled {
+        node_ipv6_cidr(node).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    crate::server::add_peer_locked(
+        state,
+        Peer {
+            cidr,
+            underlay,
+            cidr6,
+        },
+    )?;
     Ok(())
+}
+
+pub fn node_ipv6_cidr(node: &Value) -> Option<String> {
+    node.pointer("/spec/podCIDRs")
+        .and_then(|v| v.as_array())
+        .and_then(|cidrs| {
+            cidrs.iter().find_map(|c| {
+                c.as_str()
+                    .filter(|s| s.contains(':'))
+                    .map(|s| s.to_string())
+            })
+        })
 }
 
 pub fn node_ipv4_cidr(node: &Value) -> Option<String> {

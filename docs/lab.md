@@ -23,8 +23,11 @@ MVP matrix from the phase plan.
 | Ping/TCP and agent RSS baseline | 10 | pass (`docs/performance.md`) |
 | Pod masquerade off cluster; overlay still works | 11 | pass (`scripts/lab-netns.sh`, `scripts/lab-kind-helm.sh`) |
 | Wave 1 CRDs: `kc,kn,ke`, generation observe, ConfigMap fallback | 12 | pass (`scripts/lab-kind-helm.sh`) |
+| Wave 2 policy CRDs: namespaced allow/deny, clusterwide default deny, mix with NetworkPolicy | 12 | pass (`scripts/lab-kind-helm.sh`) |
+| Dual-stack Pod IPs, ping/TCP, ClusterIP, IPv6 ipBlock | 13 | pass (`scripts/lab-kind-dual.sh`) |
+| IPv4-only cluster still passes the MVP matrix | 13 | pass (`scripts/lab-kind-helm.sh`) |
 
-Pinned maps live under `/sys/fs/bpf/pertisk` (`ABI`, `ENDPOINTS`, `NODECFG`, `ROUTES`, `SERVICES`, `BACKENDS`, `CT_FWD`, `CT_REV`, `POLICY_EP`, `POLICY_IN`, `POLICY_EG`, `POLICY_CIDR_IN`, `POLICY_CIDR_EG`, `POLICY_PORT`, `POLICY_CT`, `POLICY_ALLOW`, `EVENTS`, `MASQ_FWD`, `MASQ_REV`, `IFACE_ADDR`, counters). Links live under `links/`, programs under `progs/`. Equivalent inspection: `bpftool map show pinned /sys/fs/bpf/pertisk/ENDPOINTS` and `pertiskctl endpoints`. Overlay peers: `pertiskctl peer add <cidr> <underlay>`. Troubleshooting: [troubleshooting.md](./troubleshooting.md).
+Pinned maps live under `/sys/fs/bpf/pertisk` (`ABI`, `ENDPOINTS`, `NODECFG`, `ROUTES`, `SERVICES`, `BACKENDS`, `CT_FWD`, `CT_REV`, `POLICY_EP`, `POLICY_IN`, `POLICY_EG`, `POLICY_CIDR_IN`, `POLICY_CIDR_EG`, `POLICY_PORT`, `POLICY_CT`, `POLICY_ALLOW`, `EVENTS`, `MASQ_FWD`, `MASQ_REV`, `IFACE_ADDR`, IPv6 maps `ENDPOINTS6`, `NODECFG6`, `ROUTES6`, `SERVICES6`, `BACKENDS6`, `CT_FWD6`, `CT_REV6`, `POLICY_EP6`, `POLICY_IN6`, `POLICY_EG6`, `POLICY_CIDR_IN6`, `POLICY_CIDR_EG6`, `POLICY_CT6`, counters). Links live under `links/`, programs under `progs/`. Equivalent inspection: `bpftool map show pinned /sys/fs/bpf/pertisk/ENDPOINTS` and `pertiskctl endpoints`. Overlay peers: `pertiskctl peer add <cidr> <underlay>`. Troubleshooting: [troubleshooting.md](./troubleshooting.md).
 
 kind is created with `kubeProxyMode: none`. The Helm lab points the agent at the control-plane InternalIP on port 6443.
 
@@ -41,6 +44,7 @@ make lab-netns           # Linux + root
 make helm-lint
 ./scripts/lab-kind-helm.sh
 ./scripts/lab-kind-hardening.sh
+./scripts/lab-kind-dual.sh
 ```
 
 CNI unit tests do not need root. Netns ADD/DEL needs Linux and `CAP_NET_ADMIN`.

@@ -1,9 +1,11 @@
 #![no_std]
 #![no_main]
 
+mod ipv6;
+
 use aya_ebpf::{
     bindings::{__sk_buff, bpf_tunnel_key, TC_ACT_OK, TC_ACT_REDIRECT, TC_ACT_SHOT},
-    helpers::{bpf_redirect, bpf_redirect_peer, bpf_skb_set_tunnel_key},
+    helpers::{bpf_redirect, bpf_redirect_peer, bpf_skb_change_type, bpf_skb_set_tunnel_key},
     macros::{classifier, map},
     maps::{
         lpm_trie::{Key, LpmTrie},
@@ -15,10 +17,10 @@ use aya_ebpf::{
 use pertisk_common::{
     ipv4_bits, ipv4_in_prefix, ipv4_lpm_data, BackendKey, BackendVal, CtKey, CtVal, DropEvent,
     EndpointV4, NodeCfg, PolicyAllowKey, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData,
-    PolicyPortKey, RemoteNode, ServiceKey, ServiceVal, CT_FLAG_HAIRPIN, DROP_MASQ, DROP_PARSE,
-    DROP_POLICY, DROP_REDIRECT, DROP_SERVICE, DROP_TUNNEL, DROP_UNKNOWN_LOCAL, EVENT_RING_BYTES,
-    MAP_ABI_VERSION, MASQ_CT_MAX, MAX_BACKENDS, POLICY_CIDR_ALLOW, POLICY_FLAG_EGRESS,
-    POLICY_FLAG_INGRESS,
+    PolicyPortKey, RemoteNode, ServiceKey, ServiceVal, CT_FLAG_HAIRPIN, CT_FLAG_UPLINK, DROP_MASQ,
+    DROP_PARSE, DROP_POLICY, DROP_REDIRECT, DROP_SERVICE, DROP_TUNNEL, DROP_UNKNOWN_LOCAL,
+    EVENT_RING_BYTES, MAP_ABI_VERSION, MASQ_CT_MAX, MAX_BACKENDS, POLICY_CIDR_ALLOW,
+    POLICY_FLAG_EGRESS, POLICY_FLAG_INGRESS,
 };
 
 const ETH_HDR_LEN: usize = 14;
@@ -27,6 +29,7 @@ const IPV4_DST_OFF: usize = ETH_HDR_LEN + 16;
 const IPV4_SRC_OFF: usize = ETH_HDR_LEN + 12;
 const IPV4_CSUM_OFF: usize = ETH_HDR_LEN + 10;
 const ETH_P_IP: u16 = 0x0800;
+const ETH_P_IPV6: u16 = 0x86dd;
 const ETH_P_ARP: u16 = 0x0806;
 const IPPROTO_ICMP: u8 = 1;
 const IPPROTO_TCP: u8 = 6;
@@ -34,6 +37,7 @@ const IPPROTO_UDP: u8 = 17;
 const ICMP_ECHO: u8 = 8;
 const ICMP_ECHOREPLY: u8 = 0;
 const BPF_F_PSEUDO_HDR: u64 = 1 << 4;
+const PACKET_HOST: u32 = 0;
 
 #[map]
 static ABI: Array<u32> = Array::pinned(1, 0);
@@ -130,7 +134,7 @@ fn scratch() -> Result<*mut Scratch, u32> {
     SCRATCH.get_ptr_mut(0).ok_or(DROP_PARSE)
 }
 
-fn skb_ifindex(ctx: &TcContext) -> u32 {
+pub(crate) fn skb_ifindex(ctx: &TcContext) -> u32 {
     let skb = ctx.as_ptr() as *const __sk_buff;
     unsafe { (*skb).ifindex }
 }
@@ -197,6 +201,7 @@ fn try_from_container(ctx: &TcContext) -> Result<i32, u32> {
             policy_ingress(ctx)?;
             forward_ipv4(ctx, true)
         }
+        ETH_P_IPV6 => ipv6::from_container(ctx),
         _ => {
             bump_pass();
             Ok(TC_ACT_OK)
@@ -210,6 +215,8 @@ fn try_to_container(ctx: &TcContext) -> Result<i32, u32> {
         let _ = load::<[u8; IPV4_HDR_LEN]>(ctx, ETH_HDR_LEN)?;
         reverse_nat(ctx)?;
         policy_ingress(ctx)?;
+    } else if eth_proto == ETH_P_IPV6 {
+        return ipv6::to_container(ctx);
     }
     bump_pass();
     Ok(TC_ACT_OK)
@@ -223,6 +230,7 @@ fn try_from_overlay(ctx: &TcContext) -> Result<i32, u32> {
             policy_ingress(ctx)?;
             forward_ipv4(ctx, false)
         }
+        ETH_P_IPV6 => ipv6::from_overlay(ctx),
         _ => {
             bump_pass();
             Ok(TC_ACT_OK)
@@ -286,13 +294,23 @@ fn try_to_uplink(ctx: &TcContext) -> Result<i32, u32> {
 
 fn try_from_uplink(ctx: &TcContext) -> Result<i32, u32> {
     let eth_proto = u16::from_be(load::<u16>(ctx, 12)?);
-    if eth_proto != ETH_P_IP {
-        bump_pass();
-        return Ok(TC_ACT_OK);
+    match eth_proto {
+        ETH_P_ARP => {
+            bump_pass();
+            Ok(TC_ACT_OK)
+        }
+        ETH_P_IP => {
+            reverse_masquerade(ctx)?;
+            reverse_nat(ctx)?;
+            service_nat_uplink(ctx)?;
+            forward_ipv4(ctx, true)
+        }
+        ETH_P_IPV6 => ipv6::from_uplink(ctx),
+        _ => {
+            bump_pass();
+            Ok(TC_ACT_OK)
+        }
     }
-    reverse_masquerade(ctx)?;
-    bump_pass();
-    Ok(TC_ACT_OK)
 }
 
 #[inline(never)]
@@ -385,6 +403,93 @@ fn service_nat(ctx: &TcContext) -> Result<(), u32> {
 }
 
 #[inline(never)]
+fn service_nat_uplink(ctx: &TcContext) -> Result<(), u32> {
+    let scratch = scratch()?;
+    parse_tuple(ctx, scratch)?;
+    if unsafe { (*scratch).pad } == 0 {
+        return Ok(());
+    }
+    fill_ct_key(scratch);
+    if let Some(ct) = unsafe { CT_FWD.get(&(*scratch).ct_key) } {
+        unsafe {
+            (*scratch).ct_val.xlate_ip = ct.xlate_ip;
+            (*scratch).ct_val.xlate_port = ct.xlate_port;
+            (*scratch).flags = ct.flags;
+        }
+        apply_new_dnat(ctx, scratch)?;
+        if unsafe { (*scratch).flags } & CT_FLAG_UPLINK != 0 {
+            apply_uplink_snat(ctx, scratch)?;
+        }
+        return Ok(());
+    }
+
+    unsafe {
+        (*scratch).svc_key.vip = (*scratch).dst;
+        (*scratch).svc_key.port = (*scratch).dport;
+        (*scratch).svc_key.proto = (*scratch).proto;
+        (*scratch).svc_key.pad = 0;
+    }
+    let Some(svc) = (unsafe { SERVICES.get(&(*scratch).svc_key) }) else {
+        return Ok(());
+    };
+    let count = svc.count;
+    let id = svc.id;
+    if count == 0 {
+        return Err(DROP_SERVICE);
+    }
+    let src = unsafe { (*scratch).src };
+    let sport = unsafe { (*scratch).sport };
+    let dst = unsafe { (*scratch).dst };
+    let dport = unsafe { (*scratch).dport };
+    let proto = unsafe { (*scratch).proto };
+    let slot = select_backend(src, sport, dst, dport, count);
+    unsafe {
+        (*scratch).be_key.id = id;
+        (*scratch).be_key.slot = slot;
+    }
+    let backend = unsafe { BACKENDS.get(&(*scratch).be_key) }.ok_or(DROP_SERVICE)?;
+    unsafe {
+        (*scratch).backend_ip = backend.ip;
+        (*scratch).backend_port = if proto == IPPROTO_ICMP {
+            dport
+        } else {
+            backend.port
+        };
+        (*scratch).ct_val.xlate_ip = (*scratch).backend_ip;
+        (*scratch).ct_val.xlate_port = (*scratch).backend_port;
+        (*scratch).flags = CT_FLAG_UPLINK;
+    }
+    apply_new_dnat(ctx, scratch)?;
+    apply_uplink_snat(ctx, scratch)?;
+    insert_service_ct(scratch);
+    Ok(())
+}
+
+#[inline(never)]
+fn apply_uplink_snat(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
+    let ifindex = skb_ifindex(ctx);
+    let snat_ip = if let Some(ptr) = unsafe { IFACE_ADDR.get(&ifindex) } {
+        *ptr
+    } else if let Some(cfg) = NODECFG.get(0) {
+        cfg.snat_ip
+    } else {
+        return Err(DROP_SERVICE);
+    };
+    if snat_ip == 0 {
+        return Err(DROP_SERVICE);
+    }
+    unsafe {
+        (*scratch).flags |= CT_FLAG_UPLINK;
+        (*scratch).nat_old_ip = (*scratch).src;
+        (*scratch).nat_new_ip = snat_ip;
+        (*scratch).nat_old_port = (*scratch).sport;
+        (*scratch).nat_new_port = (*scratch).sport;
+        (*scratch).backend_ip = (*scratch).ct_val.xlate_ip;
+    }
+    apply_nat(ctx, scratch, false)
+}
+
+#[inline(never)]
 fn apply_fwd_hit(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
     apply_new_dnat(ctx, scratch)?;
     if unsafe { (*scratch).flags } & CT_FLAG_HAIRPIN != 0 {
@@ -462,7 +567,9 @@ fn insert_service_ct(scratch: *mut Scratch) {
         0,
     );
     unsafe {
-        let rev_dst = if (*scratch).flags & CT_FLAG_HAIRPIN != 0 {
+        let rev_dst = if (*scratch).flags & CT_FLAG_UPLINK != 0 {
+            (*scratch).nat_new_ip
+        } else if (*scratch).flags & CT_FLAG_HAIRPIN != 0 {
             NODECFG.get(0).map(|c| c.gateway).unwrap_or((*scratch).src)
         } else {
             (*scratch).src
@@ -550,7 +657,7 @@ fn apply_rev_hit(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
         (*scratch).nat_new_port = (*scratch).ct_val.xlate_port;
     }
     apply_nat(ctx, scratch, false)?;
-    if unsafe { (*scratch).flags } & CT_FLAG_HAIRPIN != 0 {
+    if unsafe { (*scratch).flags } & (CT_FLAG_HAIRPIN | CT_FLAG_UPLINK) != 0 {
         unsafe {
             (*scratch).nat_old_ip = (*scratch).dst;
             (*scratch).nat_new_ip = (*scratch).ct_val.client_ip;
@@ -670,9 +777,19 @@ fn l4_csum_offset(proto: u8) -> usize {
 }
 
 fn redirect_local(ctx: &TcContext, ep: &EndpointV4) -> Result<i32, u32> {
-    let ifindex = ep.ifindex;
-    let pod_mac = ep.pod_mac;
+    redirect_local_mac(ctx, ep.ifindex, ep.pod_mac)
+}
+
+pub(crate) fn redirect_local_mac(
+    ctx: &TcContext,
+    ifindex: u32,
+    pod_mac: [u8; 6],
+) -> Result<i32, u32> {
     ctx.store(0, &pod_mac, 0).map_err(|_| DROP_REDIRECT)?;
+    // Overlay frames arrive with PACKET_OTHERHOST because the inner dest MAC is
+    // the source node veth, not pertisk0. ip_rcv drops OTHERHOST after
+    // bpf_redirect_peer unless the type is rewritten to PACKET_HOST.
+    let _ = unsafe { bpf_skb_change_type(ctx.as_ptr().cast(), PACKET_HOST) };
     let ret = unsafe { bpf_redirect_peer(ifindex, 0) };
     if ret == i64::from(TC_ACT_REDIRECT) {
         bump_pass();
@@ -681,7 +798,7 @@ fn redirect_local(ctx: &TcContext, ep: &EndpointV4) -> Result<i32, u32> {
     Err(DROP_REDIRECT)
 }
 
-fn encap_remote(ctx: &TcContext, underlay: u32) -> Result<i32, u32> {
+pub(crate) fn encap_remote(ctx: &TcContext, underlay: u32) -> Result<i32, u32> {
     let Some(cfg) = NODECFG.get(0) else {
         return Err(DROP_TUNNEL);
     };
@@ -712,7 +829,7 @@ fn encap_remote(ctx: &TcContext, underlay: u32) -> Result<i32, u32> {
 }
 
 #[inline(always)]
-fn load<T>(ctx: &TcContext, offset: usize) -> Result<T, u32> {
+pub(crate) fn load<T>(ctx: &TcContext, offset: usize) -> Result<T, u32> {
     ctx.load(offset).map_err(|_| DROP_PARSE)
 }
 
@@ -816,6 +933,10 @@ fn allow_exact(ingress: bool, owner: u32, peer: u32, port: u16, proto: u8) -> bo
 }
 
 #[inline(never)]
+pub(crate) fn policy_port_allows(rule_id: u32, port: u16, proto: u8) -> bool {
+    port_rule_allows(rule_id, port, proto)
+}
+
 fn port_rule_allows(rule_id: u32, port: u16, proto: u8) -> bool {
     port_rule_hit(rule_id, 0, proto)
         || port_rule_hit(rule_id, port, proto)
@@ -1052,7 +1173,7 @@ fn reverse_masquerade(ctx: &TcContext) -> Result<(), u32> {
     apply_nat(ctx, scratch, true)
 }
 
-fn bump_pass() {
+pub(crate) fn bump_pass() {
     if let Some(count) = PASS_COUNT.get_ptr_mut(0) {
         unsafe {
             *count += 1;
@@ -1069,7 +1190,7 @@ fn bump_drop(reason: u32) {
     }
 }
 
-fn bump_policy_allow() {
+pub(crate) fn bump_policy_allow() {
     if let Some(count) = POLICY_ALLOW.get_ptr_mut(0) {
         unsafe {
             *count += 1;

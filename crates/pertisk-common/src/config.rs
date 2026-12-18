@@ -22,7 +22,12 @@ pub struct Config {
     pub cni_exclusive: bool,
     pub health_addr: String,
     pub cluster_cidr: String,
+    pub cluster_cidr_v6: String,
+    pub pod_cidr_v6: String,
+    pub ipv4_enabled: bool,
+    pub ipv6_enabled: bool,
     pub masquerade: bool,
+    pub l2_announcements: bool,
 }
 
 impl Default for Config {
@@ -44,7 +49,12 @@ impl Default for Config {
             cni_exclusive: true,
             health_addr: "0.0.0.0:9962".to_string(),
             cluster_cidr: String::new(),
+            cluster_cidr_v6: String::new(),
+            pod_cidr_v6: String::new(),
+            ipv4_enabled: true,
+            ipv6_enabled: false,
             masquerade: true,
+            l2_announcements: false,
         }
     }
 }
@@ -106,11 +116,35 @@ impl Config {
         } else if cfg.kubernetes {
             cfg.cluster_cidr = DEFAULT_CLUSTER_CIDR.to_string();
         }
+        if let Ok(v) = env::var("PERTISK_CLUSTER_CIDR_V6") {
+            cfg.cluster_cidr_v6 = v;
+        }
+        if let Ok(v) = env::var("PERTISK_POD_CIDR_V6") {
+            cfg.pod_cidr_v6 = v;
+        }
+        if env::var("PERTISK_IPV4").ok().as_deref() == Some("0") {
+            cfg.ipv4_enabled = false;
+        }
+        if matches!(
+            env::var("PERTISK_IPV6").ok().as_deref(),
+            Some("1" | "true" | "yes" | "on")
+        ) {
+            cfg.ipv6_enabled = true;
+        }
+        if cfg.ipv6_enabled && cfg.cluster_cidr_v6.is_empty() && cfg.kubernetes {
+            cfg.cluster_cidr_v6 = DEFAULT_CLUSTER_CIDR_V6.to_string();
+        }
         if let Ok(v) = env::var("PERTISK_MASQUERADE") {
             cfg.masquerade = !matches!(
                 v.to_ascii_lowercase().as_str(),
                 "0" | "false" | "no" | "off"
             );
+        }
+        if matches!(
+            env::var("PERTISK_L2").ok().as_deref(),
+            Some("1" | "true" | "yes" | "on")
+        ) {
+            cfg.l2_announcements = true;
         }
         cfg
     }

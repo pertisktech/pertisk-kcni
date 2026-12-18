@@ -1,7 +1,7 @@
 use std::collections::HashMap as StdHashMap;
 use std::ffi::CString;
 use std::fs;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -11,14 +11,17 @@ use aya::programs::links::FdLink;
 use aya::programs::{tc, SchedClassifier, TcAttachType};
 use aya::{Ebpf, EbpfLoader};
 use pertisk_common::{
-    ipv4_lpm_data, BackendKey, BackendVal, Config, CtKey, EndpointV4, NodeCfg, PolicyAllowKey,
-    PolicyAllowVal, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData, PolicyPortKey, RemoteNode,
-    ServiceKey, ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX, GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION,
-    MAP_BACKENDS, MAP_DROP_COUNT, MAP_ENDPOINTS, MAP_EVENTS, MAP_IFACE_ADDR, MAP_NODECFG,
-    MAP_PASS_COUNT, MAP_POLICY_ALLOW, MAP_POLICY_CIDR_EG, MAP_POLICY_CIDR_IN, MAP_POLICY_CT,
-    MAP_POLICY_EG, MAP_POLICY_EP, MAP_POLICY_IN, MAP_POLICY_PORT, MAP_ROUTES, MAP_SERVICES,
-    MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER, PROG_FROM_OVERLAY, PROG_FROM_UPLINK,
-    PROG_TO_CONTAINER, PROG_TO_UPLINK,
+    ipv4_lpm_data, Addr6, BackendKey, BackendVal, BackendVal6, Config, CtKey, CtKey6, EndpointV4,
+    EndpointV6, NodeCfg, NodeCfg6, PolicyAllowKey, PolicyAllowKey6, PolicyAllowVal, PolicyCidrVal,
+    PolicyCtVal, PolicyEp, PolicyLpmData, PolicyLpmData6, PolicyPortKey, RemoteNode, ServiceKey,
+    ServiceKey6, ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX, GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION,
+    MAP_BACKENDS, MAP_BACKENDS6, MAP_DROP_COUNT, MAP_ENDPOINTS, MAP_ENDPOINTS6, MAP_EVENTS,
+    MAP_IFACE_ADDR, MAP_IFACE_ADDR6, MAP_NODECFG, MAP_NODECFG6, MAP_PASS_COUNT, MAP_POLICY_ALLOW,
+    MAP_POLICY_CIDR_EG, MAP_POLICY_CIDR_EG6, MAP_POLICY_CIDR_IN, MAP_POLICY_CIDR_IN6,
+    MAP_POLICY_CT, MAP_POLICY_CT6, MAP_POLICY_EG, MAP_POLICY_EG6, MAP_POLICY_EP, MAP_POLICY_EP6,
+    MAP_POLICY_IN, MAP_POLICY_IN6, MAP_POLICY_PORT, MAP_ROUTES, MAP_ROUTES6, MAP_SERVICES,
+    MAP_SERVICES6, MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER, PROG_FROM_OVERLAY,
+    PROG_FROM_UPLINK, PROG_TO_CONTAINER, PROG_TO_UPLINK,
 };
 
 use crate::peers::{self, Peer};
@@ -102,6 +105,51 @@ unsafe impl aya::Pod for CtKeyVal {}
 struct PolicyCtValWrap(PolicyCtVal);
 unsafe impl aya::Pod for PolicyCtValWrap {}
 
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct Addr6Val(Addr6);
+unsafe impl aya::Pod for Addr6Val {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct EndpointV6Val(EndpointV6);
+unsafe impl aya::Pod for EndpointV6Val {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct NodeCfg6Val(NodeCfg6);
+unsafe impl aya::Pod for NodeCfg6Val {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct ServiceKey6Val(ServiceKey6);
+unsafe impl aya::Pod for ServiceKey6Val {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct BackendVal6Wrap(BackendVal6);
+unsafe impl aya::Pod for BackendVal6Wrap {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct PolicyAllowKey6Val(PolicyAllowKey6);
+unsafe impl aya::Pod for PolicyAllowKey6Val {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct PolicyLpm6Val(PolicyLpmData6);
+unsafe impl aya::Pod for PolicyLpm6Val {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct CtKey6Val(CtKey6);
+unsafe impl aya::Pod for CtKey6Val {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct Addr6Bytes([u8; 16]);
+unsafe impl aya::Pod for Addr6Bytes {}
+
 #[derive(Clone, Debug, Default)]
 pub struct PolicyProgram {
     pub endpoints: StdHashMap<u32, PolicyEp>,
@@ -110,6 +158,20 @@ pub struct PolicyProgram {
     pub ingress_cidrs: StdHashMap<(PolicyLpmData, u32), PolicyCidrVal>,
     pub egress_cidrs: StdHashMap<(PolicyLpmData, u32), PolicyCidrVal>,
     pub ports: StdHashMap<PolicyPortKey, u8>,
+    pub endpoints6: StdHashMap<[u8; 16], PolicyEp>,
+    pub ingress_allows6: StdHashMap<PolicyAllowKey6, PolicyAllowVal>,
+    pub egress_allows6: StdHashMap<PolicyAllowKey6, PolicyAllowVal>,
+    pub ingress_cidrs6: StdHashMap<(PolicyLpmData6, u32), PolicyCidrVal>,
+    pub egress_cidrs6: StdHashMap<(PolicyLpmData6, u32), PolicyCidrVal>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ServiceProgram6 {
+    pub vip: Ipv6Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub id: u32,
+    pub backends: Vec<(Ipv6Addr, u16)>,
 }
 
 #[derive(Clone, Debug)]
@@ -186,6 +248,7 @@ impl Dataplane {
         write_abi(&mut bpf)?;
         let (_uplink_name, uplink_ifindex, snat_ip) = crate::net::default_uplink()?;
         write_nodecfg(&mut bpf, cfg, overlay_ifindex, snat_ip, uplink_ifindex)?;
+        write_nodecfg6(&mut bpf, cfg)?;
 
         info!(
             pin = %cfg.pin_path.display(),
@@ -205,12 +268,11 @@ impl Dataplane {
             uplinks_attached: false,
         };
         dp.attach_overlay(overlay_ifindex)?;
-        if cfg.masquerade {
-            dp.attach_uplinks()?;
-            dp.uplinks_attached = true;
-        }
+        dp.attach_uplinks()?;
+        dp.uplinks_attached = true;
         dp.pin_service_maps()?;
         dp.pin_policy_maps()?;
+        dp.pin_ipv6_maps()?;
         let _: Array<_, u64> = Array::try_from(
             dp.bpf
                 .map(MAP_POLICY_ALLOW)
@@ -311,10 +373,12 @@ impl Dataplane {
             }
         }
         flush_policy_ct(self)?;
+        self.replace_policy6(policy)?;
         info!(
             endpoints = policy.endpoints.len(),
             ingress = policy.ingress_allows.len(),
             egress = policy.egress_allows.len(),
+            endpoints6 = policy.endpoints6.len(),
             "programmed NetworkPolicy maps"
         );
         Ok(())
@@ -331,6 +395,126 @@ impl Dataplane {
                 .map_mut(MAP_BACKENDS)
                 .ok_or_else(|| anyhow!("missing {MAP_BACKENDS} map"))?,
         )?;
+        Ok(())
+    }
+
+    fn pin_ipv6_maps(&mut self) -> Result<()> {
+        let _: HashMap<_, Addr6Val, EndpointV6Val> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_ENDPOINTS6)
+                .ok_or_else(|| anyhow!("missing {MAP_ENDPOINTS6} map"))?,
+        )?;
+        let _: Array<_, NodeCfg6Val> = Array::try_from(
+            self.bpf
+                .map_mut(MAP_NODECFG6)
+                .ok_or_else(|| anyhow!("missing {MAP_NODECFG6} map"))?,
+        )?;
+        let _: HashMap<_, ServiceKey6Val, ServiceValWrap> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_SERVICES6)
+                .ok_or_else(|| anyhow!("missing {MAP_SERVICES6} map"))?,
+        )?;
+        let _: HashMap<_, BackendKeyVal, BackendVal6Wrap> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_BACKENDS6)
+                .ok_or_else(|| anyhow!("missing {MAP_BACKENDS6} map"))?,
+        )?;
+        let _: HashMap<_, Addr6Val, PolicyEpVal> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_POLICY_EP6)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_EP6} map"))?,
+        )?;
+        Ok(())
+    }
+
+    pub fn replace_services6(&mut self, services: &[ServiceProgram6]) -> Result<()> {
+        {
+            let mut svc_map: HashMap<_, ServiceKey6Val, ServiceValWrap> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_SERVICES6)
+                    .ok_or_else(|| anyhow!("missing {MAP_SERVICES6} map"))?,
+            )?;
+            let existing_svc: Vec<ServiceKey6Val> =
+                svc_map.keys().collect::<Result<Vec<_>, _>>()?;
+            for key in existing_svc {
+                let _ = svc_map.remove(&key);
+            }
+            for svc in services {
+                let count = svc.backends.len().min(MAX_BACKENDS as usize) as u32;
+                if count == 0 {
+                    continue;
+                }
+                svc_map.insert(
+                    &ServiceKey6Val(ServiceKey6 {
+                        vip: svc.vip.octets(),
+                        port: svc.port,
+                        proto: svc.proto,
+                        pad: 0,
+                    }),
+                    &ServiceValWrap(ServiceVal { id: svc.id, count }),
+                    0,
+                )?;
+            }
+        }
+        {
+            let mut backend_map: HashMap<_, BackendKeyVal, BackendVal6Wrap> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_BACKENDS6)
+                    .ok_or_else(|| anyhow!("missing {MAP_BACKENDS6} map"))?,
+            )?;
+            let existing_be: Vec<BackendKeyVal> =
+                backend_map.keys().collect::<Result<Vec<_>, _>>()?;
+            for key in existing_be {
+                let _ = backend_map.remove(&key);
+            }
+            for svc in services {
+                for (slot, (ip, port)) in
+                    svc.backends.iter().take(MAX_BACKENDS as usize).enumerate()
+                {
+                    backend_map.insert(
+                        &BackendKeyVal(BackendKey {
+                            id: svc.id,
+                            slot: slot as u32,
+                        }),
+                        &BackendVal6Wrap(BackendVal6 {
+                            ip: ip.octets(),
+                            port: *port,
+                            pad: 0,
+                        }),
+                        0,
+                    )?;
+                }
+            }
+        }
+        info!(
+            services = services.len(),
+            "programmed IPv6 ClusterIP services"
+        );
+        Ok(())
+    }
+
+    fn replace_policy6(&mut self, policy: &PolicyProgram) -> Result<()> {
+        {
+            let mut ep_map: HashMap<_, Addr6Val, PolicyEpVal> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_POLICY_EP6)
+                    .ok_or_else(|| anyhow!("missing {MAP_POLICY_EP6} map"))?,
+            )?;
+            for (ip, ep) in &policy.endpoints6 {
+                ep_map.insert(&Addr6Val(Addr6(*ip)), &PolicyEpVal(*ep), 0)?;
+            }
+            let existing: Vec<Addr6Val> = ep_map.keys().collect::<Result<Vec<_>, _>>()?;
+            for key in existing {
+                if !policy.endpoints6.contains_key(&key.0 .0) {
+                    let _ = ep_map.remove(&key);
+                }
+            }
+        }
+        replace_allow_map6(self, MAP_POLICY_IN6, &policy.ingress_allows6)?;
+        replace_allow_map6(self, MAP_POLICY_EG6, &policy.egress_allows6)?;
+        replace_cidr_map6(self, MAP_POLICY_CIDR_IN6, &policy.ingress_cidrs6)?;
+        replace_cidr_map6(self, MAP_POLICY_CIDR_EG6, &policy.egress_cidrs6)?;
+        flush_policy_ct6(self)?;
         Ok(())
     }
 
@@ -392,7 +576,7 @@ impl Dataplane {
                 }
             }
         }
-        info!(services = services.len(), "programmed ClusterIP services");
+        info!(services = services.len(), "programmed Service frontends");
         Ok(())
     }
 
@@ -404,7 +588,8 @@ impl Dataplane {
             self.snat_ip,
             self.uplink_ifindex,
         )?;
-        if cfg.masquerade && !self.uplinks_attached {
+        write_nodecfg6(&mut self.bpf, cfg)?;
+        if !self.uplinks_attached {
             self.attach_uplinks()?;
             self.uplinks_attached = true;
         }
@@ -428,17 +613,41 @@ impl Dataplane {
     pub fn attach_uplinks(&mut self) -> Result<()> {
         let mut uplinks = Vec::new();
         {
-            let mut iface_addr: HashMap<_, u32, u32> = HashMap::try_from(
-                self.bpf
-                    .map_mut(MAP_IFACE_ADDR)
-                    .ok_or_else(|| anyhow!("missing {MAP_IFACE_ADDR} map"))?,
-            )?;
+            let mut pending = Vec::new();
             for (name, ifindex) in crate::net::masq_ifaces()? {
-                let Ok(ip) = crate::net::iface_ipv4(&name) else {
+                let ip = crate::net::iface_ipv4(&name).ok();
+                let ip6 = crate::net::iface_ipv6(&name).ok();
+                if ip.is_none() && ip6.is_none() {
                     continue;
-                };
+                }
                 let _ = fs::write(format!("/proc/sys/net/ipv4/conf/{name}/rp_filter"), "0");
-                iface_addr.insert(&ifindex, &u32::from(ip), 0)?;
+                pending.push((name, ifindex, ip, ip6));
+            }
+            {
+                let mut iface_addr: HashMap<_, u32, u32> = HashMap::try_from(
+                    self.bpf
+                        .map_mut(MAP_IFACE_ADDR)
+                        .ok_or_else(|| anyhow!("missing {MAP_IFACE_ADDR} map"))?,
+                )?;
+                for (_, ifindex, ip, _) in &pending {
+                    if let Some(ip) = ip {
+                        iface_addr.insert(ifindex, &u32::from(*ip), 0)?;
+                    }
+                }
+            }
+            {
+                let mut iface_addr6: HashMap<_, u32, Addr6Val> = HashMap::try_from(
+                    self.bpf
+                        .map_mut(MAP_IFACE_ADDR6)
+                        .ok_or_else(|| anyhow!("missing {MAP_IFACE_ADDR6} map"))?,
+                )?;
+                for (_, ifindex, _, ip6) in &pending {
+                    if let Some(ip6) = ip6 {
+                        iface_addr6.insert(ifindex, &Addr6Val(Addr6(ip6.octets())), 0)?;
+                    }
+                }
+            }
+            for (name, ifindex, ip, _) in pending {
                 uplinks.push((name, ifindex, ip));
             }
         }
@@ -457,7 +666,7 @@ impl Dataplane {
                 "uplink-eg",
                 PROG_TO_UPLINK,
             )?;
-            info!(iface = %name, ifindex, snat = %ip, "attached masquerade path");
+            info!(iface = %name, ifindex, snat = ?ip, "attached uplink Service path");
         }
         Ok(())
     }
@@ -479,7 +688,30 @@ impl Dataplane {
                 0,
             )
             .with_context(|| format!("insert route {}", peer.cidr))?;
+        if !peer.cidr6.is_empty() {
+            self.add_peer6(&peer.cidr6, peer.underlay)?;
+        }
         info!(cidr = %peer.cidr, underlay = %peer.underlay, "programmed overlay peer");
+        Ok(())
+    }
+
+    fn add_peer6(&mut self, cidr6: &str, underlay: Ipv4Addr) -> Result<()> {
+        let (network, prefix) = parse_cidr6_bytes(cidr6)?;
+        let mut routes: LpmTrie<_, Addr6Bytes, RemoteVal> = LpmTrie::try_from(
+            self.bpf
+                .map_mut(MAP_ROUTES6)
+                .ok_or_else(|| anyhow!("missing {MAP_ROUTES6} map"))?,
+        )?;
+        let key = Key::new(prefix, Addr6Bytes(network));
+        routes
+            .insert(
+                &key,
+                &RemoteVal(RemoteNode {
+                    underlay: u32::from(underlay),
+                }),
+                0,
+            )
+            .with_context(|| format!("insert IPv6 route {cidr6}"))?;
         Ok(())
     }
 
@@ -496,6 +728,21 @@ impl Dataplane {
         Ok(())
     }
 
+    pub fn del_peer6(&mut self, cidr6: &str) -> Result<()> {
+        if cidr6.is_empty() {
+            return Ok(());
+        }
+        let (network, prefix) = parse_cidr6_bytes(cidr6)?;
+        let mut routes: LpmTrie<_, Addr6Bytes, RemoteVal> = LpmTrie::try_from(
+            self.bpf
+                .map_mut(MAP_ROUTES6)
+                .ok_or_else(|| anyhow!("missing {MAP_ROUTES6} map"))?,
+        )?;
+        let key = Key::new(prefix, Addr6Bytes(network));
+        let _ = routes.remove(&key);
+        Ok(())
+    }
+
     pub fn attach_endpoint(
         &mut self,
         host_veth: &str,
@@ -503,6 +750,7 @@ impl Dataplane {
         ip: Ipv4Addr,
         host_mac: [u8; 6],
         pod_mac: [u8; 6],
+        ip6: Option<Ipv6Addr>,
     ) -> Result<()> {
         self.attach_iface(host_veth, ifindex, TcAttachType::Ingress, "from")?;
         self.attach_iface(host_veth, ifindex, TcAttachType::Egress, "to")?;
@@ -525,18 +773,48 @@ impl Dataplane {
             .with_context(|| {
                 format!("endpoint map full ({ENDPOINT_MAP_MAX} entries) or insert failed for {ip}")
             })?;
+        if let Some(ip6) = ip6 {
+            let mut endpoints6: HashMap<_, Addr6Val, EndpointV6Val> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_ENDPOINTS6)
+                    .ok_or_else(|| anyhow!("missing {MAP_ENDPOINTS6} map"))?,
+            )?;
+            endpoints6
+                .insert(
+                    &Addr6Val(Addr6(ip6.octets())),
+                    &EndpointV6Val(EndpointV6 {
+                        ifindex,
+                        host_mac,
+                        pod_mac,
+                        flags: 0,
+                    }),
+                    0,
+                )
+                .with_context(|| format!("IPv6 endpoint insert failed for {ip6}"))?;
+        }
         if !self.attached.contains(&ifindex) {
             self.attached.push(ifindex);
         }
-        info!(iface = host_veth, ifindex, %ip, "attached TC programs");
+        info!(iface = host_veth, ifindex, %ip, ip6 = ?ip6, "attached TC programs");
         Ok(())
     }
 
-    pub fn detach_endpoint(&mut self, ifindex: u32, ip: Option<Ipv4Addr>) -> Result<()> {
+    pub fn detach_endpoint(
+        &mut self,
+        ifindex: u32,
+        ip: Option<Ipv4Addr>,
+        ip6: Option<Ipv6Addr>,
+    ) -> Result<()> {
         if let Some(ip) = ip {
             if let Some(map) = self.bpf.map_mut(MAP_ENDPOINTS) {
                 let mut endpoints: HashMap<_, u32, EndpointVal> = HashMap::try_from(map)?;
                 let _ = endpoints.remove(&u32::from(ip));
+            }
+        }
+        if let Some(ip6) = ip6 {
+            if let Some(map) = self.bpf.map_mut(MAP_ENDPOINTS6) {
+                let mut endpoints: HashMap<_, Addr6Val, EndpointV6Val> = HashMap::try_from(map)?;
+                let _ = endpoints.remove(&Addr6Val(Addr6(ip6.octets())));
             }
         }
         if ifindex != 0 {
@@ -770,6 +1048,64 @@ fn replace_cidr_map(
     Ok(())
 }
 
+fn replace_allow_map6(
+    dp: &mut Dataplane,
+    name: &str,
+    desired: &StdHashMap<PolicyAllowKey6, PolicyAllowVal>,
+) -> Result<()> {
+    let mut map: HashMap<_, PolicyAllowKey6Val, PolicyAllowValWrap> = HashMap::try_from(
+        dp.bpf
+            .map_mut(name)
+            .ok_or_else(|| anyhow!("missing {name} map"))?,
+    )?;
+    let existing: Vec<PolicyAllowKey6Val> = map.keys().collect::<Result<Vec<_>, _>>()?;
+    for (key, val) in desired {
+        map.insert(&PolicyAllowKey6Val(*key), &PolicyAllowValWrap(*val), 0)?;
+    }
+    for key in existing {
+        if !desired.contains_key(&key.0) {
+            let _ = map.remove(&key);
+        }
+    }
+    Ok(())
+}
+
+fn replace_cidr_map6(
+    dp: &mut Dataplane,
+    name: &str,
+    desired: &StdHashMap<(PolicyLpmData6, u32), PolicyCidrVal>,
+) -> Result<()> {
+    let mut map: LpmTrie<_, PolicyLpm6Val, PolicyCidrValWrap> = LpmTrie::try_from(
+        dp.bpf
+            .map_mut(name)
+            .ok_or_else(|| anyhow!("missing {name} map"))?,
+    )?;
+    let existing: Vec<Key<PolicyLpm6Val>> = map.keys().collect::<Result<Vec<_>, _>>()?;
+    for ((data, prefix), val) in desired {
+        let key = Key::new(*prefix, PolicyLpm6Val(*data));
+        map.insert(&key, &PolicyCidrValWrap(*val), 0)?;
+    }
+    for key in existing {
+        if !desired.contains_key(&(key.data().0, key.prefix_len())) {
+            let _ = map.remove(&key);
+        }
+    }
+    Ok(())
+}
+
+fn flush_policy_ct6(dp: &mut Dataplane) -> Result<()> {
+    let mut map: HashMap<_, CtKey6Val, PolicyCtValWrap> = HashMap::try_from(
+        dp.bpf
+            .map_mut(MAP_POLICY_CT6)
+            .ok_or_else(|| anyhow!("missing {MAP_POLICY_CT6} map"))?,
+    )?;
+    let existing: Vec<CtKey6Val> = map.keys().collect::<Result<Vec<_>, _>>()?;
+    for key in existing {
+        let _ = map.remove(&key);
+    }
+    Ok(())
+}
+
 fn flush_policy_ct(dp: &mut Dataplane) -> Result<()> {
     let mut map: HashMap<_, CtKeyVal, PolicyCtValWrap> = HashMap::try_from(
         dp.bpf
@@ -898,6 +1234,67 @@ fn write_nodecfg(
         "programmed node datapath config"
     );
     Ok(())
+}
+
+fn write_nodecfg6(bpf: &mut Ebpf, cfg: &Config) -> Result<()> {
+    let mut map: Array<_, NodeCfg6Val> = Array::try_from(
+        bpf.map_mut(MAP_NODECFG6)
+            .ok_or_else(|| anyhow!("missing {MAP_NODECFG6} map"))?,
+    )?;
+    let mut value = NodeCfg6 {
+        network: [0; 16],
+        gateway: [0; 16],
+        cluster_network: [0; 16],
+        prefix: 0,
+        cluster_prefix: 0,
+        enabled: 0,
+        pad: 0,
+    };
+    if cfg.ipv6_enabled && !cfg.pod_cidr_v6.is_empty() {
+        let (network, prefix, gateway) = parse_cidr6(cfg.pod_cidr_v6.as_str())?;
+        let cluster = if cfg.cluster_cidr_v6.is_empty() {
+            cfg.pod_cidr_v6.as_str()
+        } else {
+            cfg.cluster_cidr_v6.as_str()
+        };
+        let (cluster_network, cluster_prefix, _) = parse_cidr6(cluster)?;
+        value.network = network;
+        value.gateway = gateway;
+        value.cluster_network = cluster_network;
+        value.prefix = u32::from(prefix);
+        value.cluster_prefix = u32::from(cluster_prefix);
+        value.enabled = 1;
+    }
+    map.set(0, &NodeCfg6Val(value), 0)?;
+    Ok(())
+}
+
+fn parse_cidr6(cidr: &str) -> Result<([u8; 16], u8, [u8; 16])> {
+    let (addr, prefix) = cidr
+        .split_once('/')
+        .ok_or_else(|| anyhow!("invalid IPv6 CIDR {cidr}"))?;
+    let ip: Ipv6Addr = addr
+        .parse()
+        .with_context(|| format!("invalid IPv6 CIDR {cidr}"))?;
+    let prefix: u8 = prefix
+        .parse()
+        .with_context(|| format!("invalid IPv6 CIDR {cidr}"))?;
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u128::MAX << (128 - prefix)
+    };
+    let network = Ipv6Addr::from(u128::from(ip) & mask);
+    Ok((
+        network.octets(),
+        prefix,
+        Ipv6Addr::from(u128::from(network) + 1).octets(),
+    ))
+}
+
+fn parse_cidr6_bytes(cidr: &str) -> Result<([u8; 16], u32)> {
+    let (network, prefix, _) = parse_cidr6(cidr)?;
+    Ok((network, u32::from(prefix)))
 }
 
 fn parse_cidr(cidr: &str) -> Result<(Ipv4Addr, u8, Ipv4Addr)> {

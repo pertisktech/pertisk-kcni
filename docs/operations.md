@@ -11,7 +11,7 @@ The DaemonSet is privileged with hostNetwork. Each mount exists for a reason:
 | `/etc/cni/net.d` | Write the conflist so the node becomes Ready |
 | `/run/pertisk-kcni` | Agent Unix socket for CNI and `pertiskctl` |
 | `/var/lib/pertisk-kcni` | IPAM and peer state |
-| `/var/run/netns`, `/run/netns` | Enter Pod netns on ADD/CHECK |
+| `/var/run/netns`, `/run/netns` | Enter Pod netns on ADD/CHECK. `pertisk-cni` also passes the netns fd over the agent socket so ADD works when the runtime bind-mounts netns as `rprivate` |
 | `/lib/modules` | Load `veth` / `geneve` if the node has not already |
 
 Capabilities stay privileged for this lab. ADD still needs netlink, netns, and bpffs after attach, so the agent does not drop capabilities later. Least privilege (`CAP_BPF`, `CAP_NET_ADMIN`, maybe `CAP_SYS_ADMIN`) is a later tightening.
@@ -38,8 +38,14 @@ The endpoint map holds 16384 entries. ADD fails closed when the map is full. `/r
 
 `config.masquerade` defaults to true. Pod TCP, UDP, and ICMP leaving `clusterCIDR` SNAT on host NIC egress to that interface IPv4. Replies reverse on the same NIC ingress. Set `PERTISK_MASQUERADE=0` to leave the Pod source address unchanged. Cluster east-west traffic stays on the overlay and is not SNATed.
 
-An ABI bump from v6 to v7 needs the pin-wipe procedure in [upgrade.md](./upgrade.md).
+An ABI bump from v8 to v9 needs the pin-wipe procedure in [upgrade.md](./upgrade.md).
 
 ## Dual-stack
 
-The live ABI is IPv4-only. Dual-stack design is in [tasks/dual-stack-design.md](../tasks/dual-stack-design.md). Implementation and tests are Phase 13. This release does not claim IPv6 Pod networking.
+`config.ipv6.enabled` defaults to false. Enable it together with `config.clusterCIDRv6` on a cluster created with dual-stack Pod and Service CIDRs. The agent reads `Node.spec.podCIDRs`, allocates one IPv4 and one IPv6 address per Pod, and programs separate IPv6 maps. Pods get an IPv6 `/128` address and NDP the gateway; each host veth proxies that gateway. Overlay underlay stays IPv4. IPv6 masquerade and IPv6 single-stack are follow-ups. See [tasks/dual-stack-design.md](../tasks/dual-stack-design.md). Dual-stack lab: `./scripts/lab-kind-dual.sh`.
+
+## LoadBalancer and L2 announcement
+
+NodePort and LoadBalancer traffic is accepted on host NIC ingress. The datapath DNATs to a backend, SNATs the client source to the receiving node IP, and reverse-NATs the reply so the client still sees the VIP or NodePort. `externalTrafficPolicy: Local` is ignored in this release and treated as Cluster.
+
+`KcniLoadBalancerPool` supplies built-in VIPs. An already assigned `status.loadBalancer.ingress` IP is left unchanged. Overlapping pools are skipped. `config.l2Announcements` / `KcniCluster.spec.l2Announcements` enables ARP/NDP. One Lease per VIP (`kcni-l2-<namespace>-<service>-<family>` in `kube-system`) elects a leader. The leader adds the VIP as a local `/32` or `/128` on the announced interface so the kernel answers ARP/NDP, then sends gratuitous ARP or unsolicited NA. Agent restart reacquires leases and restores those addresses. L2 lab: `./scripts/lab-kind-l2.sh`.

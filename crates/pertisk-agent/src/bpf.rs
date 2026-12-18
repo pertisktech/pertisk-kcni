@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Dataplane, EndpointDump, PolicyProgram, ServiceProgram};
+pub use linux::{Dataplane, EndpointDump, PolicyProgram, ServiceProgram, ServiceProgram6};
 
 #[cfg(not(target_os = "linux"))]
 use anyhow::Result;
@@ -41,6 +41,7 @@ impl Dataplane {
         _ip: std::net::Ipv4Addr,
         _host_mac: [u8; 6],
         _pod_mac: [u8; 6],
+        _ip6: Option<std::net::Ipv6Addr>,
     ) -> Result<()> {
         Ok(())
     }
@@ -49,6 +50,7 @@ impl Dataplane {
         &mut self,
         _ifindex: u32,
         _ip: Option<std::net::Ipv4Addr>,
+        _ip6: Option<std::net::Ipv6Addr>,
     ) -> Result<()> {
         Ok(())
     }
@@ -82,6 +84,14 @@ impl Dataplane {
     }
 
     pub fn replace_services(&mut self, _services: &[ServiceProgram]) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn replace_services6(&mut self, _services: &[ServiceProgram6]) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn del_peer6(&mut self, _cidr6: &str) -> Result<()> {
         Ok(())
     }
 
@@ -137,6 +147,29 @@ pub struct PolicyProgram {
         pertisk_common::PolicyCidrVal,
     >,
     pub ports: std::collections::HashMap<pertisk_common::PolicyPortKey, u8>,
+    pub endpoints6: std::collections::HashMap<[u8; 16], pertisk_common::PolicyEp>,
+    pub ingress_allows6:
+        std::collections::HashMap<pertisk_common::PolicyAllowKey6, pertisk_common::PolicyAllowVal>,
+    pub egress_allows6:
+        std::collections::HashMap<pertisk_common::PolicyAllowKey6, pertisk_common::PolicyAllowVal>,
+    pub ingress_cidrs6: std::collections::HashMap<
+        (pertisk_common::PolicyLpmData6, u32),
+        pertisk_common::PolicyCidrVal,
+    >,
+    pub egress_cidrs6: std::collections::HashMap<
+        (pertisk_common::PolicyLpmData6, u32),
+        pertisk_common::PolicyCidrVal,
+    >,
+}
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Debug)]
+pub struct ServiceProgram6 {
+    pub vip: std::net::Ipv6Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub id: u32,
+    pub backends: Vec<(std::net::Ipv6Addr, u16)>,
 }
 
 #[cfg(not(target_os = "linux"))]

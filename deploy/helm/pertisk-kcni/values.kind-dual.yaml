@@ -1,0 +1,24 @@
+kubeProxyReplacement: true
+k8sServiceHost: pertisk-kcni-dual-control-plane
+k8sServicePort: "6443"
+
+image:
+  repository: pertisk-kcni
+  tag: dev
+  pullPolicy: Never
+
+cni:
+  exclusive: true
+
+config:
+  clusterCIDR: "10.244.0.0/16"
+  clusterCIDRv6: "fd00:10:244::/56"
+  ipv4:
+    enabled: true
+  ipv6:
+    enabled: true
+  mtu: 0
+  logLevel: info
+
+prometheus:
+  enabled: true

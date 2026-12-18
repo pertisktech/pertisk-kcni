@@ -6,7 +6,7 @@ use anyhow::{anyhow, Context, Result};
 use pertisk_common::rpc::{Request, Response};
 use pertisk_common::{Config, CNI_VERSION, SUPPORTED_CNI_VERSIONS};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
 
 #[derive(Debug, Deserialize)]
@@ -91,22 +91,45 @@ fn cmd_add() -> Result<()> {
     let args = Args::from_env()?;
     let conf = read_conf()?;
     validate_conf(&conf)?;
-    let resp = rpc(Request::Add {
-        container_id: args.container_id.clone(),
-        ifname: args.ifname.clone(),
-        netns: args.netns.clone(),
-        pod_namespace: args.pod_namespace.clone(),
-        pod_name: args.pod_name.clone(),
-        pod_uid: args.pod_uid.clone(),
-    })?;
+    let resp = rpc_with_netns(
+        Request::Add {
+            container_id: args.container_id.clone(),
+            ifname: args.ifname.clone(),
+            netns: args.netns.clone(),
+            pod_namespace: args.pod_namespace.clone(),
+            pod_name: args.pod_name.clone(),
+            pod_uid: args.pod_uid.clone(),
+        },
+        Some(&args.netns),
+    )?;
     if !resp.ok {
         return Err(anyhow!(resp.error.unwrap_or_else(|| "ADD failed".into())));
     }
-    let ip = resp.ip.ok_or_else(|| anyhow!("ADD response missing ip"))?;
-    let prefix = resp.prefix.unwrap_or(24);
-    let gateway = resp
-        .gateway
-        .ok_or_else(|| anyhow!("ADD response missing gateway"))?;
+    let mut ips = Vec::new();
+    let mut routes = Vec::new();
+    if let (Some(ip), Some(gateway)) = (resp.ip, resp.gateway) {
+        let prefix = resp.prefix.unwrap_or(24);
+        ips.push(IpResult {
+            address: format!("{ip}/{prefix}"),
+            gateway: gateway.to_string(),
+            interface: 1,
+        });
+        routes.push(Route {
+            dst: "0.0.0.0/0".into(),
+        });
+    }
+    if let (Some(ip6), Some(gateway6)) = (resp.ip6, resp.gateway6) {
+        let prefix6 = resp.prefix6.unwrap_or(128);
+        ips.push(IpResult {
+            address: format!("{ip6}/{prefix6}"),
+            gateway: gateway6.to_string(),
+            interface: 1,
+        });
+        routes.push(Route { dst: "::/0".into() });
+    }
+    if ips.is_empty() {
+        return Err(anyhow!("ADD response missing ip"));
+    }
     let result = AddResult {
         cni_version: conf.cni_version.unwrap_or_else(|| CNI_VERSION.to_string()),
         interfaces: vec![
@@ -121,14 +144,8 @@ fn cmd_add() -> Result<()> {
                 sandbox: Some(args.netns.clone()),
             },
         ],
-        ips: vec![IpResult {
-            address: format!("{ip}/{prefix}"),
-            gateway: gateway.to_string(),
-            interface: 1,
-        }],
-        routes: vec![Route {
-            dst: "0.0.0.0/0".into(),
-        }],
+        ips,
+        routes,
     };
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
@@ -151,11 +168,14 @@ fn cmd_del() -> Result<()> {
 fn cmd_check() -> Result<()> {
     let args = Args::from_env()?;
     let _ = read_conf()?;
-    let resp = rpc(Request::Check {
-        container_id: args.container_id,
-        ifname: args.ifname,
-        netns: args.netns,
-    })?;
+    let resp = rpc_with_netns(
+        Request::Check {
+            container_id: args.container_id,
+            ifname: args.ifname,
+            netns: args.netns.clone(),
+        },
+        Some(&args.netns),
+    )?;
     if !resp.ok {
         return Err(anyhow!(resp.error.unwrap_or_else(|| "CHECK failed".into())));
     }
@@ -195,6 +215,10 @@ fn cmd_gc() -> Result<()> {
 }
 
 fn rpc(req: Request) -> Result<Response> {
+    rpc_with_netns(req, None)
+}
+
+fn rpc_with_netns(req: Request, netns: Option<&str>) -> Result<Response> {
     let cfg = Config::from_env();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -207,11 +231,11 @@ fn rpc(req: Request) -> Result<Response> {
         .await
         .context("connect to agent timed out")?
         .with_context(|| format!("connect {}", cfg.socket_path.display()))?;
-        let (reader, mut writer) = stream.into_split();
         let mut payload = serde_json::to_vec(&req)?;
         payload.push(b'\n');
-        writer.write_all(&payload).await?;
-        writer.flush().await?;
+        stream.writable().await?;
+        send_line_and_fd(&stream, &payload, netns)?;
+        let (reader, _) = stream.into_split();
         let mut lines = BufReader::new(reader).lines();
         let line = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
             .await
@@ -219,6 +243,46 @@ fn rpc(req: Request) -> Result<Response> {
             .ok_or_else(|| anyhow!("agent closed connection"))?;
         Ok(serde_json::from_str(&line)?)
     })
+}
+
+fn send_line_and_fd(stream: &UnixStream, payload: &[u8], netns: Option<&str>) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::socket::{sendmsg, ControlMessage, MsgFlags};
+        use std::io::IoSlice;
+        use std::os::fd::AsRawFd;
+
+        let file = match netns {
+            Some(path) if !path.is_empty() => {
+                Some(std::fs::File::open(path).with_context(|| format!("open netns {path}"))?)
+            }
+            _ => None,
+        };
+        let iov = [IoSlice::new(payload)];
+        let fd_buf;
+        let cmsgs;
+        let cmsg_slice: &[ControlMessage] = if let Some(file) = file.as_ref() {
+            fd_buf = [file.as_raw_fd()];
+            cmsgs = [ControlMessage::ScmRights(&fd_buf)];
+            &cmsgs
+        } else {
+            &[]
+        };
+        sendmsg::<()>(
+            stream.as_raw_fd(),
+            &iov,
+            cmsg_slice,
+            MsgFlags::empty(),
+            None,
+        )
+        .context("send ADD/CHECK with netns fd")?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (stream, payload, netns);
+        anyhow::bail!("CNI RPC requires Linux")
+    }
 }
 
 fn read_conf() -> Result<NetConf> {

@@ -56,7 +56,7 @@ Keep IPv4 and IPv6 in separate maps so the MVP ABI can stay IPv4-only and Phase 
 | --- | --- | --- |
 | Parse | Ethernet + IPv4 | Ethernet + IPv6, skip extension headers or drop unsupported ones with a counter |
 | Endpoint map | Pod IPv4 → ifindex, MAC | Pod IPv6 → ifindex, MAC |
-| Neighbor | ARP or static neigh | NDP (NS/NA); do not require userspace neigh for the Pod gateway model if ptp is used |
+| Neighbor | ARP or static neigh | Pods use IPv6 `/128` and NDP the gateway; each host veth installs a proxy NDP entry for that gateway |
 | Same-node | redirect by IPv4 | redirect by IPv6 |
 | Overlay | inner IPv4 | inner IPv6; underlay may stay IPv4 in the first dual-stack cut |
 | MTU | underlay minus encap | same rule; IPv6 minimum MTU is 1280 |

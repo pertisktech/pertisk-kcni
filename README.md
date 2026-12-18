@@ -4,7 +4,7 @@ Lightweight Kubernetes CNI in Rust with an Aya eBPF data plane.
 
 ## Status
 
-Phases 0–10 are in place: CNI plumbing, pinned eBPF maps, same-node redirect, Geneve overlay forwarding, Helm install on a two-node kind cluster, ClusterIP without kube-proxy, Kubernetes NetworkPolicy, observability (`/metrics`, drop samples, `pertiskctl`), and hardening (CNI 1.1 STATUS/GC, upgrade runbook, leak/soak, performance baseline). Phase 11 starts with Pod egress masquerade. Phase 12 Wave 1 publishes `KcniCluster`, `KcniNode`, and `KcniEndpoint`, with ConfigMap fallback when the cluster CRD is absent. Dual-stack stays in Phase 13.
+Phases 0–10 are in place: CNI plumbing, pinned eBPF maps, same-node redirect, Geneve overlay forwarding, Helm install on a two-node kind cluster, ClusterIP without kube-proxy, Kubernetes NetworkPolicy, observability (`/metrics`, drop samples, `pertiskctl`), and hardening (CNI 1.1 STATUS/GC, upgrade runbook, leak/soak, performance baseline). Phase 11 starts with Pod egress masquerade. Phase 12 Wave 1 publishes `KcniCluster`, `KcniNode`, and `KcniEndpoint`, with ConfigMap fallback when the cluster CRD is absent. Wave 2 adds `KcniNetworkPolicy` and `KcniClusterwideNetworkPolicy`. Phase 13 adds dual-stack Pod and Service networking when `ipv6.enabled` is set.
 
 See [tasks/README.md](tasks/README.md), [docs/architecture.md](docs/architecture.md), [docs/crds.md](docs/crds.md), [docs/egress.md](docs/egress.md), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/upgrade.md](docs/upgrade.md), [docs/operations.md](docs/operations.md), and [docs/performance.md](docs/performance.md).
 
@@ -52,7 +52,7 @@ helm upgrade --install pertisk-kcni deploy/helm/pertisk-kcni \
   --set k8sServicePort=6443
 ```
 
-Lab path: `./scripts/lab-kind-helm.sh`. kind runs with kube-proxy disabled. The node image must provide the `loopback` CNI plugin. With kube-proxy off, set `k8sServiceHost` to the control-plane InternalIP; the node hostname can resolve to IPv6 first.
+Lab path: `./scripts/lab-kind-helm.sh`. Dual-stack lab: `./scripts/lab-kind-dual.sh`. kind runs with kube-proxy disabled. The node image must provide the `loopback` CNI plugin. With kube-proxy off, set `k8sServiceHost` to the control-plane InternalIP; the node hostname can resolve to IPv6 first.
 
 On Linux with nightly and bpf-linker:
 
