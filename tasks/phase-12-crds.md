@@ -28,6 +28,7 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 
 - [ ] Agent creates or updates `KcniNode` named after the local node
 - [ ] Publish `podCIDR`, `internalIP`, overlay IP, endpoint count, attach state
+- [ ] Keep status able to grow `podCIDRs` / `internalIPs` in Phase 13
 - [ ] Set `DatapathReady` only when programs are attached and IPAM is loaded
 - [ ] On shutdown, mark not ready; GC deletes the object when the Node is gone
 
@@ -36,6 +37,7 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 - [ ] On successful CNI ADD, create or update namespaced `KcniEndpoint` named after the Pod
 - [ ] Set owner reference to the Pod
 - [ ] Publish IP, node, MAC, host ifname, identity, policy mode
+- [ ] Keep status able to grow `podIPs` in Phase 13
 - [ ] On DEL or Pod delete, remove the endpoint object
 - [ ] Status write failure does not fail CNI ADD; retry in the background
 - [ ] Measure API QPS on a lab with many Pods; record whether EndpointSlice is needed
@@ -57,7 +59,8 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 
 - [ ] `pertisk-operator` installs or upgrades DaemonSet from `KcniCluster`
 - [ ] Operator owns cluster status aggregation and node/endpoint GC
-- [ ] Helm chart installs CRDs, default `KcniCluster`, RBAC, operator, DaemonSet
+- [ ] Extend the Phase 6 Helm chart: `crds/`, default `KcniCluster` from values, operator flag, extra RBAC
+- [ ] Document that Helm does not upgrade files in `crds/`; apply CRD YAML before chart upgrade when schemas change
 
 ## Wave 2 — policy CRDs
 
@@ -76,7 +79,8 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 
 ## Wave 4 — later features
 
-- [ ] Add BGP, LB pool, and egress gateway CRDs only with those datapaths
+- [ ] Add BGP and egress gateway CRDs only with those datapaths
+- [ ] Add `KcniLoadBalancerPool` and `KcniL2AnnouncementPolicy` in Phase 14
 - [ ] Keep overlay MVP working when those kinds are absent
 
 ## Tests

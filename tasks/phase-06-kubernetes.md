@@ -1,9 +1,10 @@
 # Phase 6 — Kubernetes integration
 
-Install as a cluster CNI. Automate IPAM from node CIDR, watches, and restart reconcile.
+Install as a cluster CNI through Helm. Automate IPAM from node CIDR, watches, and restart reconcile.
 
 **Depends on:** Phase 5  
-**Exit:** a fresh kind cluster reaches Ready with this CNI; agent restart keeps existing Pods reachable; DEL from kubelet is leak-free.
+**Design:** [helm-design.md](./helm-design.md)  
+**Exit:** a fresh kind cluster reaches Ready with this CNI after `helm upgrade --install`; agent restart keeps existing Pods reachable; DEL from kubelet is leak-free.
 
 ## Packaging
 
@@ -16,10 +17,25 @@ Install as a cluster CNI. Automate IPAM from node CIDR, watches, and restart rec
 - [ ] Keep ConfigMap as the MVP config source; CRD `KcniCluster` replaces it in Phase 12 with ConfigMap fallback
 - [ ] kind config: disable default CNI; document kube-proxy still on until Phase 7
 - [ ] Image build: multi-arch if needed (`amd64`, `arm64`)
+- [ ] Default published image is `registry.tools.thaidevops.co/pertisk-kcni` (Phase 15)
+
+## Helm chart (MVP)
+
+- [ ] Create chart at `deploy/helm/pertisk-kcni` per [helm-design.md](./helm-design.md)
+- [ ] `values.yaml` defaults and `values.kind.yaml`
+- [ ] Templates: DaemonSet, ConfigMap, ServiceAccount, ClusterRole, ClusterRoleBinding, NOTES.txt
+- [ ] Agent image contains `pertisk-agent` and `pertisk-cni`
+- [ ] Tolerate all taints; `system-node-critical`; Linux nodeSelector
+- [ ] `k8sServiceHost` / `k8sServicePort` required when kube-proxy replacement is on
+- [ ] `helm lint` and `helm template` in CI
+- [ ] kind install path: load image, `helm upgrade --install`, wait for DaemonSet and nodes Ready
+- [ ] `helm upgrade` rolls the DaemonSet without dropping existing Pod ping
+- [ ] Document uninstall leftovers: CNI binary, conflist, pins, IPAM dir
 
 ## IPAM and node config
 
 - [ ] Read local `Node.spec.podCIDR` (fail clearly if missing)
+- [ ] Keep IPAM structured so Phase 13 can switch to `Node.spec.podCIDRs` for dual-stack
 - [ ] Allocate Pod IPs from that CIDR
 - [ ] Persist IPAM under a host path that survives agent restart
 - [ ] Watch other Nodes; program overlay next hops from node InternalIP + podCIDR
@@ -44,7 +60,7 @@ Install as a cluster CNI. Automate IPAM from node CIDR, watches, and restart rec
 
 ## Exit checklist
 
-- [ ] One-command kind install path exists
+- [ ] One-command kind install path exists (`helm upgrade --install`)
 - [ ] Nodes and CoreDNS Ready
 - [ ] Restart reconcile keeps traffic up
 - [ ] Runbook lists required mounts, capabilities, and kernel modules

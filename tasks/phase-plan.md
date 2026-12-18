@@ -2,7 +2,7 @@
 
 Ordered delivery for `pertisk-kcni`. Each phase has a single outcome. Do not start the next phase until the exit criteria pass.
 
-MVP = Phases 0–8. Observability starts earlier as logs and counters, then lands as a product in Phase 9. Phases 10–12 are post-MVP. CRD design is written in Phase 0; CRD implementation is Phase 12.
+MVP = Phases 0–8. Observability starts earlier as logs and counters, then lands as a product in Phase 9. Phases 10–15 are post-MVP. CRD, dual-stack, L2 LoadBalancer, and Helm designs are written up front. Helm install lands with Phase 6. Image and chart publish is Phase 15. CRD, dual-stack, and L2 implementation are Phases 12–14.
 
 ```
 0 Scope
@@ -18,6 +18,9 @@ MVP = Phases 0–8. Observability starts earlier as logs and counters, then land
                                                └─ 10 Hardening
                                                     └─ 11 Later
                                                     └─ 12 CRDs
+                                                         └─ 13 Dual-stack
+                                                              └─ 14 L2 LoadBalancer
+                                                                   └─ 15 Image + chart publish
 ```
 
 ## Phase overview
@@ -30,13 +33,16 @@ MVP = Phases 0–8. Observability starts earlier as logs and counters, then land
 | 3. eBPF load/pin | Agent owns datapath objects | TC programs attach to a veth; maps pin under `/sys/fs/bpf/pertisk`; reload is safe | 2 |
 | 4. Same-node | eBPF forwards local pod traffic | Two pods on one node ping through TC programs; kernel routing is no longer required for pod-to-pod | 3 |
 | 5. Cross-node | Pods on two nodes reach each other | Overlay encap/decap works; MTU is correct; ping and TCP succeed | 4 |
-| 6. Kubernetes | Cluster install is automated | DaemonSet + CNI conf; node CIDR IPAM; agent restart does not break existing pods | 5 |
+| 6. Kubernetes | Cluster install is automated | Helm chart installs DaemonSet + CNI conf; node CIDR IPAM; agent restart does not break existing pods | 5 |
 | 7. Services | ClusterIP works without kube-proxy | DNS and a sample Service succeed from a Pod | 6 |
 | 8. NetworkPolicy | Standard policy is enforced | Allow/deny ingress (then egress) matches Kubernetes NetworkPolicy tests used in this repo | 7 |
 | 9. Observability | Operators can see state | Metrics, drop reasons, `pertiskctl` dumps, health endpoints | 6 (can overlap 7–8) |
-| 10. Hardening | Upgrade and failure paths hold | Pin-compatible upgrade, soak, leak checks, dual-stack spike decision | 8 |
+| 10. Hardening | Upgrade and failure paths hold | Pin-compatible upgrade, soak, leak checks; dual-stack design already written | 8 |
 | 11. Later | Optional product surface | BGP native routing, encryption, operator, extra policy | 10 |
 | 12. CRDs | Typed Kubernetes API | `KcniCluster`, `KcniNode`, `KcniEndpoint` live; ConfigMap fallback remains | 8 (Wave 1); Wave 2 after policy maps exist |
+| 13. Dual-stack | IPv4 and IPv6 Pods and Services | Dual-stack kind: both families ping; dual-stack ClusterIP works | 8; CRD status fields after 12 |
+| 14. L2 LoadBalancer | VIP on the LAN via ARP/NDP | Client reaches LoadBalancer VIP; leader failover works | 7, 12; IPv6 VIP after 13 |
+| 15. Release | Image and chart published | Image pullable from `registry.tools.thaidevops.co/pertisk-kcni`; chart listed on `charts.tools.thaidevops.co` | 1 for Dockerfile; 6 for first cluster-ready publish |
 
 ## Phase details
 
@@ -78,9 +84,9 @@ Add a tunnel device per node. Encap to remote node, decap, redirect to local vet
 
 ### Phase 6 — Kubernetes integration
 
-Install as a DaemonSet. Read `Node.spec.podCIDR`. Render `/etc/cni/net.d`. Watch Pods. Persist IPAM. Reconcile after agent restart. Implement CNI CHECK. Document privileged requirements.
+Install with the Helm chart in `deploy/helm/pertisk-kcni`. Read `Node.spec.podCIDR`. Render `/etc/cni/net.d`. Watch Pods. Persist IPAM. Reconcile after agent restart. Implement CNI CHECK. Document privileged requirements. Design: [helm-design.md](./helm-design.md).
 
-**Exit:** fresh kind cluster with this CNI reaches Ready without manual veth setup; agent restart keeps existing Pods reachable.
+**Exit:** fresh kind cluster with this CNI reaches Ready after Helm install; agent restart keeps existing Pods reachable.
 
 ### Phase 7 — Service load balancing
 
@@ -102,9 +108,9 @@ Prometheus metrics, structured logs, flow/drop events, health probes, `pertiskct
 
 ### Phase 10 — Hardening
 
-Idempotent ADD/DEL, CNI GC/STATUS if targeting spec 1.1 fully, leak tests, map size limits, upgrade with pinned programs, soak, and a dual-stack design spike. Decide the IPv6 implementation phase after the spike.
+Idempotent ADD/DEL, CNI GC/STATUS if targeting spec 1.1 fully, leak tests, map size limits, upgrade with pinned programs, and soak. Dual-stack design is [dual-stack-design.md](./dual-stack-design.md); implementation is Phase 13.
 
-**Exit:** documented upgrade and restart runbooks; leak test is clean; dual-stack is either implemented or explicitly deferred with a written design.
+**Exit:** documented upgrade and restart runbooks; leak test is clean.
 
 ### Phase 11 — Later
 
@@ -115,6 +121,24 @@ Native routing (BGP), encryption, NodePort/LoadBalancer polish, operator, richer
 Publish `kcni.pertisk.io/v1alpha1`. Wave 1 is `KcniCluster`, `KcniNode`, and `KcniEndpoint`. Wave 2 adds policy CRDs on top of `NetworkPolicy`. Design: [crd-design.md](./crd-design.md).
 
 **Exit:** kubectl shows cluster, node, and endpoint status; agents apply `KcniCluster.spec`; ConfigMap-only install still works.
+
+### Phase 13 — Dual-stack
+
+Allocate and forward IPv4 and IPv6. Read `Node.spec.podCIDRs`. Program dual-stack ClusterIP and IPv6 NetworkPolicy CIDRs. Design: [dual-stack-design.md](./dual-stack-design.md).
+
+**Exit:** Pods have both addresses; `ping` and `ping -6` work on one node and across nodes; dual-stack ClusterIP works.
+
+### Phase 14 — L2 LoadBalancer announcement
+
+Allocate LoadBalancer VIPs and announce them on L2. One lease holder answers ARP/NDP per VIP, then eBPF load-balances to backends. Design: [l2-lb-design.md](./l2-lb-design.md).
+
+**Exit:** a LAN client reaches the VIP; stopping the leader moves the VIP; deleting the Service frees the IP.
+
+### Phase 15 — Image and Helm chart publish
+
+Build the Linux runtime image, push `registry.tools.thaidevops.co/pertisk-kcni`, package the chart, and upload it to [charts.tools.thaidevops.co](https://charts.tools.thaidevops.co). Tasks: [phase-15-release.md](./phase-15-release.md).
+
+**Exit:** the image is pullable; `helm search repo pertisk/pertisk-kcni` shows the version; install from the chart repo starts the DaemonSet.
 
 ## Suggested MVP test matrix
 
@@ -140,4 +164,8 @@ Publish `kcni.pertisk.io/v1alpha1`. Wave 1 is `KcniCluster`, `KcniNode`, and `Kc
 
 - [Summary](./summary.md)
 - [CRD design](./crd-design.md)
+- [Dual-stack design](./dual-stack-design.md)
+- [L2 LoadBalancer design](./l2-lb-design.md)
+- [Helm install design](./helm-design.md)
+- [Phase 15 release](./phase-15-release.md)
 - [Task index](./README.md)

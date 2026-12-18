@@ -9,6 +9,9 @@ Lock product shape, constraints, and crate layout before implementation.
 
 - [ ] Confirm goal: custom lightweight Rust + eBPF Kubernetes CNI for this repo
 - [ ] Confirm MVP is IPv4 only
+- [ ] Confirm dual-stack is a committed Phase 13 feature; design is [dual-stack-design.md](./dual-stack-design.md)
+- [ ] Confirm L2 announcement of LoadBalancer IPs is a committed Phase 14 feature; design is [l2-lb-design.md](./l2-lb-design.md)
+- [ ] Reserve IPv6 map layouts so Phase 13 can add v6 maps beside the IPv4 ABI
 - [ ] Confirm overlay (Geneve or VXLAN) is the first cross-node mode; BGP native routing is Phase 11
 - [ ] Confirm ClusterIP is the first Service type; NodePort/LoadBalancer wait until after MVP
 - [ ] Confirm all layers are Rust (CNI, agent, eBPF, CLI)
@@ -24,6 +27,9 @@ Lock product shape, constraints, and crate layout before implementation.
 - [ ] Decide whether `pertisk-cni` talks to the agent over Unix socket (recommended) or does netlink itself
 - [ ] Confirm CRD API group `kcni.pertisk.io` and Wave 1 kinds from [crd-design.md](./crd-design.md)
 - [ ] Confirm MVP boots without CRDs (ConfigMap + node `podCIDR` + NetworkPolicy)
+- [ ] Confirm Helm is the supported install path; design is [helm-design.md](./helm-design.md)
+- [ ] Confirm image registry `registry.tools.thaidevops.co/pertisk-kcni`
+- [ ] Confirm Helm chart repo `https://charts.tools.thaidevops.co`
 
 ## Study tasks
 
@@ -51,9 +57,11 @@ Lock product shape, constraints, and crate layout before implementation.
 
 ## Out of scope (record explicitly)
 
-- [ ] Dual-stack / IPv6 deferred to Phase 10 spike
+- [ ] Dual-stack implementation deferred to Phase 13; MVP stays IPv4
+- [ ] L2 LoadBalancer announcement deferred to Phase 14
 - [ ] BGP, encryption, L7 policy, Gateway API deferred to Phase 11
 - [ ] CRD implementation deferred to Phase 12; design is [crd-design.md](./crd-design.md)
+- [ ] Helm chart implementation starts in Phase 6; design is [helm-design.md](./helm-design.md)
 - [ ] Windows nodes out of scope
 - [ ] Multi-network / Multus out of scope for MVP
 

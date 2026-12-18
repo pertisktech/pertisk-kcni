@@ -43,4 +43,4 @@ Enforce standard Kubernetes NetworkPolicy at L3/L4. This is the last MVP phase.
 
 - [ ] Ingress and egress policy tests pass on kind
 - [ ] MVP matrix from [summary.md](./summary.md) is green
-- [ ] Known gaps (SCTP, named-port edge cases) are listed
+- [ ] Known gaps (SCTP, named-port edge cases, IPv6 `ipBlock` until Phase 13) are listed

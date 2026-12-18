@@ -67,7 +67,20 @@ MVP datapath:
 
 Out of MVP: BGP/OSPF, encryption, Gateway API, L7, Hubble-class UI, operator lifecycle.
 
-CRDs are supported as a post-MVP Kubernetes API (`kcni.pertisk.io`). MVP still boots from ConfigMap, node `podCIDR`, and standard NetworkPolicy. See [crd-design.md](./crd-design.md).
+Cluster install from Phase 6 uses Helm chart `deploy/helm/pertisk-kcni`. Design: [helm-design.md](./helm-design.md).
+
+Published artifacts (Phase 15):
+
+- Image: `registry.tools.thaidevops.co/pertisk-kcni`
+- Chart: [https://charts.tools.thaidevops.co](https://charts.tools.thaidevops.co) (`pertisk/pertisk-kcni`)
+
+Committed after MVP:
+
+- Dual-stack IPv4/IPv6 for Pods and Services — [dual-stack-design.md](./dual-stack-design.md)
+- LoadBalancer VIPs announced on L2 (ARP/NDP) — [l2-lb-design.md](./l2-lb-design.md)
+- CRDs at `kcni.pertisk.io` — [crd-design.md](./crd-design.md)
+
+MVP still boots IPv4-only from ConfigMap, node `podCIDR`, and standard NetworkPolicy.
 
 ## Must-have toolchain
 
@@ -110,10 +123,14 @@ Done when a two-node kind cluster with this CNI and `kubeProxyMode: none` shows:
 | Study NovaNet/Sarena/Cilium | Faster datapath design; still write original code |
 | Ship Cilium instead | Production networking sooner; no custom Rust CNI |
 
-This repo proceeds with the custom Rust stack. Keep the first cluster lab single-stack IPv4, overlay, and ClusterIP-only until Phase 8 is green.
+This repo proceeds with the custom Rust stack. Keep the first cluster lab single-stack IPv4, overlay, and ClusterIP-only until Phase 8 is green. Dual-stack and L2 LoadBalancer announcement follow in Phases 13 and 14. Install the cluster CNI with Helm.
 
 ## Related docs
 
 - [Phase plan](./phase-plan.md)
 - [CRD design](./crd-design.md)
+- [Dual-stack design](./dual-stack-design.md)
+- [L2 LoadBalancer design](./l2-lb-design.md)
+- [Helm install design](./helm-design.md)
+- [Phase 15 release](./phase-15-release.md)
 - [Task index](./README.md)

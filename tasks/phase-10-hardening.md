@@ -1,9 +1,9 @@
 # Phase 10 — Hardening
 
-Make restart, upgrade, and failure paths boring. Decide dual-stack after a spike.
+Make restart, upgrade, and failure paths boring.
 
 **Depends on:** Phase 8  
-**Exit:** leak tests are clean; upgrade/restart runbooks exist; dual-stack is implemented or deferred with a written design.
+**Exit:** leak tests are clean; upgrade/restart runbooks exist. Dual-stack implementation is Phase 13.
 
 ## CNI completeness
 
@@ -38,11 +38,10 @@ Make restart, upgrade, and failure paths boring. Decide dual-stack after a spike
 - [ ] No policy fail-open on compile error; keep last good maps and alert
 - [ ] Image runs as needed privilege only; document why each mount exists
 
-## Dual-stack spike
+## Dual-stack handoff
 
-- [ ] Write IPv6/dual-stack design: maps, NDP, overlay, Services, policy
-- [ ] Implement or defer with an explicit follow-up phase
-- [ ] Do not claim dual-stack support until tests exist
+- [ ] Confirm [dual-stack-design.md](./dual-stack-design.md) still matches the IPv4 ABI
+- [ ] Do not claim dual-stack support until Phase 13 tests exist
 
 ## Performance baseline
 
@@ -54,5 +53,5 @@ Make restart, upgrade, and failure paths boring. Decide dual-stack after a spike
 
 - [ ] Leak and soak tests pass
 - [ ] Upgrade and restart runbooks are written
-- [ ] Dual-stack decision is recorded
+- [ ] Dual-stack remains scheduled for Phase 13
 - [ ] Baseline performance numbers are recorded

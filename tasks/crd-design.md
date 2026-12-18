@@ -17,7 +17,8 @@ MVP (Phases 0–8) still boots from a ConfigMap, `Node.spec.podCIDR`, and standa
 | Per-pod IP, identity, policy state | logs, `pertiskctl` | `KcniEndpoint` status |
 | L3/L4 policy | `NetworkPolicy` | Keep `NetworkPolicy`; add CRDs only for rules it cannot express |
 | Extra IP pools | none in MVP | `KcniIPPool` when multi-pool IPAM is required |
-| BGP, egress, LB pools | Phase 11 | Add kinds with those features |
+| Dual-stack cluster CIDRs | ConfigMap in Phase 13 | `KcniCluster` IPv6 fields and dual-stack status |
+| BGP, egress, LB pools, L2 announce | Phases 11 and 14 | Add kinds with those features |
 
 Cilium’s catalog is the existence proof, not the copy target. NovaNet’s `NovaNetCluster` shows a small cluster CRD is enough to start. sart’s `AddressPool` shows CRD IPAM when node `podCIDR` is not the allocator.
 
@@ -85,7 +86,8 @@ MVP IPAM stays on `Node.spec.podCIDR`. Add `KcniIPPool` when namespaces or Pods 
 | --- | --- | --- |
 | `KcniBGPPeer` | Cluster | Native routing |
 | `KcniBGPAdvertisement` | Cluster | Prefix advertisement |
-| `KcniLoadBalancerPool` | Cluster | LoadBalancer IPAM |
+| `KcniLoadBalancerPool` | Cluster | LoadBalancer IPAM (Phase 14) |
+| `KcniL2AnnouncementPolicy` | Cluster | L2 ARP/NDP announcement of VIPs (Phase 14) |
 | `KcniEgressGatewayPolicy` | Cluster | Egress gateway / SNAT |
 
 Do not create Wave 4 CRDs before the matching datapath exists.
@@ -110,11 +112,18 @@ metadata:
   name: default
 spec:
   clusterCIDR: "10.244.0.0/16"
+  clusterCIDRv6: ""             # set in Phase 13, e.g. "fd00:244::/48"
+  ipv4:
+    enabled: true
+  ipv6:
+    enabled: false              # true in Phase 13 dual-stack
   nodeCIDRMaskSize: 24
+  nodeCIDRMaskSizeIPv6: 64
   routingMode: Overlay          # Overlay | Native
   tunnel: Geneve                # Geneve | VXLAN; ignored when routingMode=Native
   mtu: 0                        # 0 = auto; otherwise 1280–9000
   kubeProxyReplacement: true
+  l2Announcements: false        # true in Phase 14
   policyEnforcement: Default    # Default | Always | Never
   masquerade: true
 status:
@@ -132,15 +141,18 @@ status:
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `clusterCIDR` | CIDR | required | Must match cluster Pod CIDR in node-`podCIDR` mode |
-| `nodeCIDRMaskSize` | int | `24` | Used when documenting expected node slices |
+| `clusterCIDRv6` | CIDR | empty | Required when `ipv6.enabled` is true |
+| `ipv4.enabled` | bool | `true` | MVP family |
+| `ipv6.enabled` | bool | `false` | Phase 13 |
+| `nodeCIDRMaskSize` | int | `24` | Expected IPv4 node slice |
+| `nodeCIDRMaskSizeIPv6` | int | `64` | Expected IPv6 node slice |
 | `routingMode` | enum | `Overlay` | `Native` is invalid until Phase 11 |
 | `tunnel` | enum | `Geneve` | Overlay only |
 | `mtu` | int | `0` | `0` means auto from underlay |
 | `kubeProxyReplacement` | bool | `true` | Matches Phase 7 |
+| `l2Announcements` | bool | `false` | Phase 14 |
 | `policyEnforcement` | enum | `Default` | `Default` = Kubernetes semantics |
 | `masquerade` | bool | `true` | Full SNAT datapath may still be Phase 11; field reserved |
-
-IPv6 fields (`clusterCIDRv6`, dual-stack) stay out until the Phase 10 dual-stack decision.
 
 ### Status fields
 
@@ -166,7 +178,11 @@ spec:
   mtu: null
 status:
   podCIDR: "10.244.1.0/24"
+  podCIDRs:
+    - "10.244.1.0/24"
   internalIP: "172.18.0.3"
+  internalIPs:
+    - "172.18.0.3"
   overlayIP: "172.18.0.3"
   endpointCount: 12
   programsAttached: true
@@ -189,6 +205,8 @@ metadata:
   namespace: default
 status:
   podIP: "10.244.1.17"
+  podIPs:
+    - "10.244.1.17"
   node: kind-worker
   mac: "0a:58:0a:f4:01:11"
   hostIfName: "ptk0123abcd"
@@ -249,6 +267,10 @@ Compilation order:
 4. On compile error, keep the last good maps and set a `Degraded` condition
 
 `policyEnforcement: Default` on `KcniCluster` preserves Kubernetes behavior: no policy means allow. `Always` means default deny for selected or all endpoints, depending on the field docs written at implementation time. Do not enable `Always` in MVP.
+
+## `KcniLoadBalancerPool` and `KcniL2AnnouncementPolicy`
+
+Phase 14. Pool CIDRs may be IPv4, IPv6, or both. The L2 policy selects Services, nodes, and interfaces. Full examples: [l2-lb-design.md](./l2-lb-design.md).
 
 ## `KcniIPPool`
 
@@ -338,9 +360,13 @@ deploy/manifests/            # default KcniCluster
 4. Operator, webhook, Helm ownership of `KcniCluster`.
 5. Wave 2 policy CRDs.
 6. Wave 3–4 with the matching features.
+7. Phase 13 fills dual-stack fields on Wave 1 kinds.
+8. Phase 14 adds `KcniLoadBalancerPool` and `KcniL2AnnouncementPolicy`.
 
 ## Related docs
 
 - [Phase 12 tasks](./phase-12-crds.md)
+- [Dual-stack design](./dual-stack-design.md)
+- [L2 LoadBalancer design](./l2-lb-design.md)
 - [Phase plan](./phase-plan.md)
 - [Summary](./summary.md)

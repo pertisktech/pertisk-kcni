@@ -15,8 +15,9 @@ Post-MVP product surface. Start only after Phase 10 soak is acceptable.
 
 ## Node exposure
 
-- [ ] NodePort
-- [ ] LoadBalancer / external IP integration
+- [ ] NodePort datapath is implemented in Phase 14 with LoadBalancer
+- [ ] L2 announcement of LoadBalancer IPs is Phase 14; design is [l2-lb-design.md](./l2-lb-design.md)
+- [ ] BGP advertisement of LoadBalancer IPs (alternative to L2; do not claim the same VIP by default)
 - [ ] Optional: integration notes for `pertisk-floating-lb` if that stays a separate project
 
 ## Egress
@@ -40,8 +41,9 @@ Post-MVP product surface. Start only after Phase 10 soak is acceptable.
 
 ## Operator and UX
 
-- [ ] Operator or Helm chart with upgrade hooks
+- [ ] Operator upgrade hooks on the existing Helm chart
 - [ ] Operator owns `KcniCluster` install and webhook once Phase 12 Wave 1 works
+- [ ] Chart values for BGP, encryption, and egress when those features ship
 - [ ] Richer UI only after CLI and metrics are stable
 
 ## Multi-cluster and extra CNI features
@@ -49,7 +51,8 @@ Post-MVP product surface. Start only after Phase 10 soak is acceptable.
 - [ ] Bandwidth limits
 - [ ] Host firewall / host policies
 - [ ] Multi-network / Multus compatibility notes
-- [ ] IPv6 implementation if Phase 10 deferred it
+- [ ] IPv6 single-stack after Phase 13 dual-stack
+- [ ] IPv6 overlay underlay after the first dual-stack cut
 
 ## Exit checklist
 

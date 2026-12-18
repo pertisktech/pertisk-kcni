@@ -16,6 +16,7 @@ Operators can explain drops and inspect state without a debugger.
 ## Metrics
 
 - [ ] Prometheus `/metrics`
+- [ ] Helm values `prometheus.enabled` and optional ServiceMonitor
 - [ ] Endpoint count, attach failures
 - [ ] Policy allow/deny counters
 - [ ] Drop counters by reason

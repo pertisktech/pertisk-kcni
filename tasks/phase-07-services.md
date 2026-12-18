@@ -39,11 +39,11 @@ ClusterIP works with kube-proxy disabled.
 
 ## Deferred (record, do not block MVP)
 
-- [ ] NodePort
-- [ ] LoadBalancer
 - [ ] ExternalIPs
 - [ ] Session affinity
-- [ ] IPv6 Services
+- [ ] IPv6 Services (Phase 13)
+- [ ] NodePort and LoadBalancer datapath (Phase 14)
+- [ ] L2 announcement of LoadBalancer IPs (Phase 14)
 
 ## Exit checklist
 
