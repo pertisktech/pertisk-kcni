@@ -43,7 +43,7 @@ fn build_programs(services: &Value, slices: &Value) -> Vec<ServiceProgram> {
                 .unwrap_or_default()
                 .to_string();
             let svc = slice
-                .pointer("/metadata/labels/kubernetes.io/service-name")
+                .pointer("/metadata/labels/kubernetes.io~1service-name")
                 .and_then(|v| v.as_str())
                 .unwrap_or_default()
                 .to_string();

@@ -69,6 +69,19 @@ struct Scratch {
     ct_val: CtVal,
     svc_key: ServiceKey,
     be_key: BackendKey,
+    src: u32,
+    dst: u32,
+    backend_ip: u32,
+    nat_old_ip: u32,
+    nat_new_ip: u32,
+    sport: u16,
+    dport: u16,
+    backend_port: u16,
+    flags: u16,
+    nat_old_port: u16,
+    nat_new_port: u16,
+    proto: u8,
+    pad: u8,
 }
 
 #[map]
@@ -187,182 +200,282 @@ fn forward_ipv4(ctx: &TcContext, allow_overlay: bool) -> Result<i32, u32> {
     Ok(TC_ACT_OK)
 }
 
-fn service_nat(ctx: &TcContext) -> Result<(), u32> {
+#[inline(never)]
+fn parse_tuple(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
     let proto = load::<u8>(ctx, ETH_HDR_LEN + 9)?;
+    unsafe {
+        (*scratch).pad = 0;
+        (*scratch).proto = proto;
+        (*scratch).flags = 0;
+    }
     if proto != IPPROTO_TCP && proto != IPPROTO_UDP && proto != IPPROTO_ICMP {
         return Ok(());
     }
-    let src = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_SRC_OFF)?);
-    let dst = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_DST_OFF)?);
-    let (sport, dport) = l4_ports(ctx, proto)?;
-    let scratch = scratch()?;
     unsafe {
-        (*scratch).ct_key = CtKey {
-            src,
-            dst,
-            sport,
-            dport,
-            proto,
-            pad: 0,
-        };
+        (*scratch).src = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_SRC_OFF)?);
+        (*scratch).dst = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_DST_OFF)?);
+        (*scratch).pad = 1;
     }
-    if let Some(ct) = unsafe { CT_FWD.get(&(*scratch).ct_key) } {
-        apply_dnat(ctx, proto, dst, dport, ct.xlate_ip, ct.xlate_port)?;
-        if ct.flags & CT_FLAG_HAIRPIN != 0 {
-            let gw = NODECFG.get(0).map(|c| c.gateway).unwrap_or(0);
-            apply_snat(ctx, proto, src, sport, gw, sport)?;
-        }
+    read_l4_ports(ctx, proto, scratch)
+}
+
+#[inline(never)]
+fn fill_ct_key(scratch: *mut Scratch) {
+    unsafe {
+        (*scratch).ct_key.src = (*scratch).src;
+        (*scratch).ct_key.dst = (*scratch).dst;
+        (*scratch).ct_key.sport = (*scratch).sport;
+        (*scratch).ct_key.dport = (*scratch).dport;
+        (*scratch).ct_key.proto = (*scratch).proto;
+        (*scratch).ct_key.pad = 0;
+    }
+}
+
+#[inline(never)]
+fn service_nat(ctx: &TcContext) -> Result<(), u32> {
+    let scratch = scratch()?;
+    parse_tuple(ctx, scratch)?;
+    if unsafe { (*scratch).pad } == 0 {
         return Ok(());
+    }
+    fill_ct_key(scratch);
+    if let Some(ct) = unsafe { CT_FWD.get(&(*scratch).ct_key) } {
+        unsafe {
+            (*scratch).ct_val.xlate_ip = ct.xlate_ip;
+            (*scratch).ct_val.xlate_port = ct.xlate_port;
+            (*scratch).flags = ct.flags;
+        }
+        return apply_fwd_hit(ctx, scratch);
     }
 
     unsafe {
-        (*scratch).svc_key = ServiceKey {
-            vip: dst,
-            port: dport,
-            proto,
-            pad: 0,
-        };
+        (*scratch).svc_key.vip = (*scratch).dst;
+        (*scratch).svc_key.port = (*scratch).dport;
+        (*scratch).svc_key.proto = (*scratch).proto;
+        (*scratch).svc_key.pad = 0;
     }
     let Some(svc) = (unsafe { SERVICES.get(&(*scratch).svc_key) }) else {
         return Ok(());
     };
-    if svc.count == 0 {
+    let count = svc.count;
+    let id = svc.id;
+    if count == 0 {
         return Err(DROP_SERVICE);
     }
-    let slot = select_backend(src, sport, dst, dport, svc.count);
+    let src = unsafe { (*scratch).src };
+    let sport = unsafe { (*scratch).sport };
+    let dst = unsafe { (*scratch).dst };
+    let dport = unsafe { (*scratch).dport };
+    let proto = unsafe { (*scratch).proto };
+    let slot = select_backend(src, sport, dst, dport, count);
     unsafe {
-        (*scratch).be_key = BackendKey { id: svc.id, slot };
+        (*scratch).be_key.id = id;
+        (*scratch).be_key.slot = slot;
     }
     let backend = unsafe { BACKENDS.get(&(*scratch).be_key) }.ok_or(DROP_SERVICE)?;
-    let backend_ip = backend.ip;
-    let backend_port = if proto == IPPROTO_ICMP {
-        dport
-    } else {
-        backend.port
-    };
-    apply_dnat(ctx, proto, dst, dport, backend_ip, backend_port)?;
+    unsafe {
+        (*scratch).backend_ip = backend.ip;
+        (*scratch).backend_port = if proto == IPPROTO_ICMP {
+            dport
+        } else {
+            backend.port
+        };
+        (*scratch).ct_val.xlate_ip = (*scratch).backend_ip;
+        (*scratch).ct_val.xlate_port = (*scratch).backend_port;
+    }
+    apply_new_dnat(ctx, scratch)?;
+    maybe_hairpin(ctx, scratch)?;
+    insert_service_ct(scratch);
+    Ok(())
+}
 
-    let mut flags = 0u16;
-    let mut rev_dst = src;
-    let mut fwd_sport = sport;
+#[inline(never)]
+fn apply_fwd_hit(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
+    apply_new_dnat(ctx, scratch)?;
+    if unsafe { (*scratch).flags } & CT_FLAG_HAIRPIN != 0 {
+        let gw = NODECFG.get(0).map(|c| c.gateway).unwrap_or(0);
+        unsafe {
+            (*scratch).backend_ip = gw;
+        }
+        apply_hairpin_snat(ctx, scratch)?;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn apply_new_dnat(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
+    unsafe {
+        (*scratch).nat_old_ip = (*scratch).dst;
+        (*scratch).nat_new_ip = (*scratch).ct_val.xlate_ip;
+        (*scratch).nat_old_port = (*scratch).dport;
+        (*scratch).nat_new_port = (*scratch).ct_val.xlate_port;
+    }
+    apply_nat(ctx, scratch, true)
+}
+
+#[inline(never)]
+fn apply_hairpin_snat(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
+    unsafe {
+        (*scratch).nat_old_ip = (*scratch).src;
+        (*scratch).nat_new_ip = (*scratch).backend_ip;
+        (*scratch).nat_old_port = (*scratch).sport;
+        (*scratch).nat_new_port = (*scratch).sport;
+    }
+    apply_nat(ctx, scratch, false)
+}
+
+#[inline(never)]
+fn maybe_hairpin(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
+    let backend_ip = unsafe { (*scratch).backend_ip };
+    let src = unsafe { (*scratch).src };
+    unsafe {
+        (*scratch).flags = 0;
+    }
     if backend_ip == src {
         let gw = NODECFG.get(0).map(|c| c.gateway).ok_or(DROP_SERVICE)?;
-        apply_snat(ctx, proto, src, sport, gw, sport)?;
-        flags |= CT_FLAG_HAIRPIN;
-        rev_dst = gw;
-        fwd_sport = sport;
+        unsafe {
+            (*scratch).backend_ip = gw;
+            (*scratch).flags = CT_FLAG_HAIRPIN;
+        }
+        apply_hairpin_snat(ctx, scratch)?;
+        unsafe {
+            (*scratch).backend_ip = backend_ip;
+        }
     }
+    Ok(())
+}
 
+#[inline(never)]
+fn insert_service_ct(scratch: *mut Scratch) {
     unsafe {
-        (*scratch).ct_key = CtKey {
-            src,
-            dst,
-            sport: fwd_sport,
-            dport,
-            proto,
-            pad: 0,
-        };
-        (*scratch).ct_val = CtVal {
-            xlate_ip: backend_ip,
-            client_ip: src,
-            xlate_port: backend_port,
-            client_port: sport,
-            flags,
-            pad: 0,
-        };
+        (*scratch).ct_key.src = (*scratch).src;
+        (*scratch).ct_key.dst = (*scratch).dst;
+        (*scratch).ct_key.sport = (*scratch).sport;
+        (*scratch).ct_key.dport = (*scratch).dport;
+        (*scratch).ct_key.proto = (*scratch).proto;
+        (*scratch).ct_key.pad = 0;
+        (*scratch).ct_val.xlate_ip = (*scratch).backend_ip;
+        (*scratch).ct_val.client_ip = (*scratch).src;
+        (*scratch).ct_val.xlate_port = (*scratch).backend_port;
+        (*scratch).ct_val.client_port = (*scratch).sport;
+        (*scratch).ct_val.flags = (*scratch).flags;
+        (*scratch).ct_val.pad = 0;
     }
     let _ = CT_FWD.insert(unsafe { &(*scratch).ct_key }, unsafe { &(*scratch).ct_val }, 0);
     unsafe {
-        (*scratch).ct_key = CtKey {
-            src: backend_ip,
-            dst: rev_dst,
-            sport: backend_port,
-            dport: sport,
-            proto,
-            pad: 0,
+        let rev_dst = if (*scratch).flags & CT_FLAG_HAIRPIN != 0 {
+            NODECFG.get(0).map(|c| c.gateway).unwrap_or((*scratch).src)
+        } else {
+            (*scratch).src
         };
-        (*scratch).ct_val = CtVal {
-            xlate_ip: dst,
-            client_ip: src,
-            xlate_port: dport,
-            client_port: sport,
-            flags,
-            pad: 0,
-        };
+        (*scratch).ct_key.src = (*scratch).backend_ip;
+        (*scratch).ct_key.dst = rev_dst;
+        (*scratch).ct_key.sport = (*scratch).backend_port;
+        (*scratch).ct_key.dport = (*scratch).sport;
+        (*scratch).ct_key.proto = (*scratch).proto;
+        (*scratch).ct_key.pad = 0;
+        (*scratch).ct_val.xlate_ip = (*scratch).dst;
+        (*scratch).ct_val.client_ip = (*scratch).src;
+        (*scratch).ct_val.xlate_port = (*scratch).dport;
+        (*scratch).ct_val.client_port = (*scratch).sport;
+        (*scratch).ct_val.flags = (*scratch).flags;
+        (*scratch).ct_val.pad = 0;
     }
     let _ = CT_REV.insert(unsafe { &(*scratch).ct_key }, unsafe { &(*scratch).ct_val }, 0);
-    Ok(())
 }
 
+#[inline(never)]
 fn reverse_nat(ctx: &TcContext) -> Result<(), u32> {
     let proto = load::<u8>(ctx, ETH_HDR_LEN + 9)?;
-    if proto != IPPROTO_TCP && proto != IPPROTO_UDP && proto != IPPROTO_ICMP {
-        return Ok(());
-    }
     if proto == IPPROTO_ICMP {
         return reverse_icmp(ctx);
     }
-    let src = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_SRC_OFF)?);
-    let dst = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_DST_OFF)?);
-    let (sport, dport) = l4_ports(ctx, proto)?;
     let scratch = scratch()?;
-    unsafe {
-        (*scratch).ct_key = CtKey {
-            src,
-            dst,
-            sport,
-            dport,
-            proto,
-            pad: 0,
-        };
+    parse_tuple(ctx, scratch)?;
+    if unsafe { (*scratch).pad } == 0 {
+        return Ok(());
     }
+    fill_ct_key(scratch);
     let Some(ct) = (unsafe { CT_REV.get(&(*scratch).ct_key) }) else {
         return Ok(());
     };
-    apply_snat(ctx, proto, src, sport, ct.xlate_ip, ct.xlate_port)?;
-    if ct.flags & CT_FLAG_HAIRPIN != 0 {
-        apply_dnat(ctx, proto, dst, dport, ct.client_ip, ct.client_port)?;
+    unsafe {
+        (*scratch).ct_val.xlate_ip = ct.xlate_ip;
+        (*scratch).ct_val.client_ip = ct.client_ip;
+        (*scratch).ct_val.xlate_port = ct.xlate_port;
+        (*scratch).ct_val.client_port = ct.client_port;
+        (*scratch).flags = ct.flags;
     }
-    Ok(())
+    apply_rev_hit(ctx, scratch)
 }
 
+#[inline(never)]
 fn reverse_icmp(ctx: &TcContext) -> Result<(), u32> {
     let icmp_type = load::<u8>(ctx, ETH_HDR_LEN + IPV4_HDR_LEN)?;
     if icmp_type != ICMP_ECHO && icmp_type != ICMP_ECHOREPLY {
         return Ok(());
     }
-    let src = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_SRC_OFF)?);
-    let dst = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_DST_OFF)?);
-    let ident = u16::from_be(load::<u16>(ctx, ETH_HDR_LEN + IPV4_HDR_LEN + 4)?);
     let scratch = scratch()?;
     unsafe {
-        (*scratch).ct_key = CtKey {
-            src,
-            dst,
-            sport: ident,
-            dport: ident,
-            proto: IPPROTO_ICMP,
-            pad: 0,
-        };
+        (*scratch).proto = IPPROTO_ICMP;
+        (*scratch).src = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_SRC_OFF)?);
+        (*scratch).dst = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_DST_OFF)?);
+        let ident = u16::from_be(load::<u16>(ctx, ETH_HDR_LEN + IPV4_HDR_LEN + 4)?);
+        (*scratch).sport = ident;
+        (*scratch).dport = ident;
     }
+    fill_ct_key(scratch);
     let Some(ct) = (unsafe { CT_REV.get(&(*scratch).ct_key) }) else {
         return Ok(());
     };
-    apply_snat(ctx, IPPROTO_ICMP, src, ident, ct.xlate_ip, ident)?;
-    if ct.flags & CT_FLAG_HAIRPIN != 0 {
-        apply_dnat(ctx, IPPROTO_ICMP, dst, ident, ct.client_ip, ident)?;
+    unsafe {
+        (*scratch).ct_val.xlate_ip = ct.xlate_ip;
+        (*scratch).ct_val.client_ip = ct.client_ip;
+        (*scratch).ct_val.xlate_port = (*scratch).sport;
+        (*scratch).ct_val.client_port = (*scratch).sport;
+        (*scratch).flags = ct.flags;
+    }
+    apply_rev_hit(ctx, scratch)
+}
+
+#[inline(never)]
+fn apply_rev_hit(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
+    unsafe {
+        (*scratch).nat_old_ip = (*scratch).src;
+        (*scratch).nat_new_ip = (*scratch).ct_val.xlate_ip;
+        (*scratch).nat_old_port = (*scratch).sport;
+        (*scratch).nat_new_port = (*scratch).ct_val.xlate_port;
+    }
+    apply_nat(ctx, scratch, false)?;
+    if unsafe { (*scratch).flags } & CT_FLAG_HAIRPIN != 0 {
+        unsafe {
+            (*scratch).nat_old_ip = (*scratch).dst;
+            (*scratch).nat_new_ip = (*scratch).ct_val.client_ip;
+            (*scratch).nat_old_port = (*scratch).dport;
+            (*scratch).nat_new_port = (*scratch).ct_val.client_port;
+        }
+        apply_nat(ctx, scratch, true)?;
     }
     Ok(())
 }
 
-fn l4_ports(ctx: &TcContext, proto: u8) -> Result<(u16, u16), u32> {
+#[inline(never)]
+fn read_l4_ports(ctx: &TcContext, proto: u8, scratch: *mut Scratch) -> Result<(), u32> {
     if proto == IPPROTO_ICMP {
         let ident = u16::from_be(load::<u16>(ctx, ETH_HDR_LEN + IPV4_HDR_LEN + 4)?);
-        return Ok((ident, ident));
+        unsafe {
+            (*scratch).sport = ident;
+            (*scratch).dport = ident;
+        }
+        return Ok(());
     }
     let sport = u16::from_be(load::<u16>(ctx, ETH_HDR_LEN + IPV4_HDR_LEN)?);
     let dport = u16::from_be(load::<u16>(ctx, ETH_HDR_LEN + IPV4_HDR_LEN + 2)?);
-    Ok((sport, dport))
+    unsafe {
+        (*scratch).sport = sport;
+        (*scratch).dport = dport;
+    }
+    Ok(())
 }
 
 fn select_backend(src: u32, sport: u16, vip: u32, vport: u16, count: u32) -> u32 {
@@ -376,46 +489,29 @@ fn select_backend(src: u32, sport: u16, vip: u32, vport: u16, count: u32) -> u32
     hash % max
 }
 
-fn apply_dnat(
-    ctx: &TcContext,
-    proto: u8,
-    old_ip: u32,
-    old_port: u16,
-    new_ip: u32,
-    new_port: u16,
-) -> Result<(), u32> {
+#[inline(never)]
+fn apply_nat(ctx: &TcContext, scratch: *mut Scratch, dnat: bool) -> Result<(), u32> {
+    let proto = unsafe { (*scratch).proto };
+    let old_ip = unsafe { (*scratch).nat_old_ip };
+    let new_ip = unsafe { (*scratch).nat_new_ip };
+    let old_port = unsafe { (*scratch).nat_old_port };
+    let new_port = unsafe { (*scratch).nat_new_port };
     if old_ip != new_ip {
-        rewrite_ip(ctx, IPV4_DST_OFF, old_ip, new_ip, proto)?;
+        let offset = if dnat { IPV4_DST_OFF } else { IPV4_SRC_OFF };
+        rewrite_ip(ctx, offset, old_ip, new_ip, proto)?;
     }
     if proto != IPPROTO_ICMP && old_port != new_port {
-        rewrite_port(
-            ctx,
-            ETH_HDR_LEN + IPV4_HDR_LEN + 2,
-            old_port,
-            new_port,
-            proto,
-        )?;
+        let offset = if dnat {
+            ETH_HDR_LEN + IPV4_HDR_LEN + 2
+        } else {
+            ETH_HDR_LEN + IPV4_HDR_LEN
+        };
+        rewrite_port(ctx, offset, old_port, new_port, proto)?;
     }
     Ok(())
 }
 
-fn apply_snat(
-    ctx: &TcContext,
-    proto: u8,
-    old_ip: u32,
-    old_port: u16,
-    new_ip: u32,
-    new_port: u16,
-) -> Result<(), u32> {
-    if old_ip != new_ip {
-        rewrite_ip(ctx, IPV4_SRC_OFF, old_ip, new_ip, proto)?;
-    }
-    if proto != IPPROTO_ICMP && old_port != new_port {
-        rewrite_port(ctx, ETH_HDR_LEN + IPV4_HDR_LEN, old_port, new_port, proto)?;
-    }
-    Ok(())
-}
-
+#[inline(never)]
 fn rewrite_ip(
     ctx: &TcContext,
     offset: usize,
@@ -436,6 +532,7 @@ fn rewrite_ip(
     Ok(())
 }
 
+#[inline(never)]
 fn rewrite_port(
     ctx: &TcContext,
     offset: usize,

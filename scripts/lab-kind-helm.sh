@@ -17,6 +17,17 @@ kx() {
   docker exec "$CP" kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"
 }
 
+contains() {
+  case "$1" in
+    *"$2"*) ;;
+    *)
+      echo "expected output to contain '$2'" >&2
+      echo "$1" >&2
+      exit 1
+      ;;
+  esac
+}
+
 if [[ "$SKIP_BUILD" != "1" ]]; then
   docker build -f "$ROOT/docker/Dockerfile" -t "$IMAGE" "$ROOT"
 fi
@@ -132,6 +143,13 @@ spec:
       labels:
         app: hello
     spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: hello
+              topologyKey: kubernetes.io/hostname
       containers:
         - name: hello
           image: busybox:1.36
@@ -165,7 +183,7 @@ kx rollout status deploy/hello --timeout=180s
 kx wait --for=condition=Ready pod/client --timeout=180s
 HELLO_IP="$(kx get svc hello -o jsonpath='{.spec.clusterIP}')"
 echo "hello ClusterIP $HELLO_IP"
-kx exec client -- wget -q -O - "http://${HELLO_IP}" | grep -q hello-svc
+contains "$(kx exec client -- wget -q -O - "http://${HELLO_IP}")" hello-svc
 kx exec client -- nslookup hello.default.svc.cluster.local
 kx exec client -- nslookup kubernetes.default.svc.cluster.local
 k apply -f - <<EOF
@@ -181,24 +199,24 @@ spec:
       command: ["sleep", "3600"]
 EOF
 kx wait --for=condition=Ready pod/curl --timeout=180s
-kx exec curl -- curl -sk --max-time 5 https://kubernetes.default.svc/version | grep -q gitVersion
+contains "$(kx exec curl -- curl -sk --max-time 5 https://kubernetes.default.svc/version)" gitVersion
 
 echo "== hairpin from a backend Pod =="
 HELLO_POD="$(kx get pod -l app=hello -o jsonpath='{.items[0].metadata.name}')"
-kx exec "$HELLO_POD" -- wget -q -O - "http://${HELLO_IP}" | grep -q hello-svc
+contains "$(kx exec "$HELLO_POD" -- wget -q -O - "http://${HELLO_IP}")" hello-svc
 
 echo "== scale backends =="
 kx scale deploy/hello --replicas=3
 kx rollout status deploy/hello --timeout=180s
 sleep 3
-kx exec client -- wget -q -O - "http://${HELLO_IP}" | grep -q hello-svc
+contains "$(kx exec client -- wget -q -O - "http://${HELLO_IP}")" hello-svc
 
 echo "== agent restart rebuilds service maps =="
 kx -n kube-system delete pod -l app.kubernetes.io/name=pertisk-kcni --wait=true
 kx -n kube-system rollout status daemonset/pertisk-kcni --timeout=180s
-kx exec client -- wget -q -O - "http://${HELLO_IP}" | grep -q hello-svc
+contains "$(kx exec client -- wget -q -O - "http://${HELLO_IP}")" hello-svc
 kx exec client -- nslookup hello.default.svc.cluster.local
-kx exec curl -- curl -sk --max-time 5 https://kubernetes.default.svc/version | grep -q gitVersion
+contains "$(kx exec curl -- curl -sk --max-time 5 https://kubernetes.default.svc/version)" gitVersion
 
 echo "== delete Service; ClusterIP stops working =="
 kx delete svc hello --wait=true
