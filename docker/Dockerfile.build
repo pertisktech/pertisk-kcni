@@ -1,0 +1,30 @@
+FROM rust:1.88-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        clang \
+        llvm \
+        libelf-dev \
+        linux-libc-dev \
+        pkg-config \
+        make \
+        curl \
+        ca-certificates \
+        zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN rustup toolchain install nightly --component rust-src
+
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    case "$arch" in \
+      x86_64) triple="x86_64-unknown-linux-musl" ;; \
+      aarch64) triple="aarch64-unknown-linux-musl" ;; \
+      *) echo "unsupported arch $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/bpf-linker.tar.zst \
+      "https://github.com/aya-rs/bpf-linker/releases/latest/download/bpf-linker-${triple}.tar.zst"; \
+    tar -xpf /tmp/bpf-linker.tar.zst -C /usr/local/bin; \
+    chmod +x /usr/local/bin/bpf-linker; \
+    bpf-linker --version
+
+WORKDIR /work

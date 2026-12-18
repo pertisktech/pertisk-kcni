@@ -1,0 +1,162 @@
+{{- if and .Values.kubeProxyReplacement (not .Values.k8sServiceHost) -}}
+{{- fail "k8sServiceHost is required when kubeProxyReplacement=true" -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "pertisk-kcni.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pertisk-kcni.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "pertisk-kcni.name" . }}
+  updateStrategy:
+    {{- toYaml .Values.agent.updateStrategy | nindent 4 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pertisk-kcni.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "pertisk-kcni.name" . }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      priorityClassName: {{ .Values.agent.priorityClassName | quote }}
+      serviceAccountName: {{ include "pertisk-kcni.serviceAccountName" . }}
+      nodeSelector:
+        {{- toYaml .Values.agent.nodeSelector | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.agent.tolerations | nindent 8 }}
+      containers:
+        - name: agent
+          image: {{ include "pertisk-kcni.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          securityContext:
+            privileged: {{ .Values.agent.securityContext.privileged }}
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: PERTISK_KUBERNETES
+              value: "1"
+            - name: PERTISK_LOG
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_LOG
+            - name: PERTISK_CNI_EXCLUSIVE
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_CNI_EXCLUSIVE
+            - name: PERTISK_CNI_BIN_SRC
+              value: /usr/bin/pertisk-cni
+            - name: PERTISK_CNI_BIN_DST
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_CNI_BIN_DST
+            - name: PERTISK_CNI_CONF_SRC
+              value: /etc/pertisk/05-pertisk-kcni.conflist
+            - name: PERTISK_CNI_CONF_DST
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_CNI_CONF_DST
+            - name: PERTISK_HEALTH_ADDR
+              value: "0.0.0.0:{{ .Values.prometheus.port }}"
+            {{- if ne (int .Values.config.mtu) 0 }}
+            - name: PERTISK_MTU
+              value: {{ .Values.config.mtu | quote }}
+            {{- end }}
+            {{- if .Values.kubeProxyReplacement }}
+            - name: KUBERNETES_SERVICE_HOST
+              value: {{ .Values.k8sServiceHost | quote }}
+            - name: KUBERNETES_SERVICE_PORT
+              value: {{ .Values.k8sServicePort | quote }}
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.prometheus.port }}
+              hostPort: {{ .Values.prometheus.port }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 2
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.agent.resources | nindent 12 }}
+          volumeMounts:
+            - name: bpffs
+              mountPath: /sys/fs/bpf
+              mountPropagation: Bidirectional
+            - name: cni-bin
+              mountPath: {{ .Values.cni.binPath }}
+            - name: cni-conf
+              mountPath: {{ .Values.cni.confPath }}
+            - name: run
+              mountPath: {{ .Values.agent.hostPaths.run }}
+            - name: ipam
+              mountPath: {{ .Values.agent.hostPaths.ipam }}
+            - name: netns
+              mountPath: /var/run/netns
+              mountPropagation: HostToContainer
+            - name: netns-run
+              mountPath: /run/netns
+              mountPropagation: HostToContainer
+            - name: modules
+              mountPath: /lib/modules
+              readOnly: true
+            - name: conflist
+              mountPath: /etc/pertisk
+              readOnly: true
+      volumes:
+        - name: bpffs
+          hostPath:
+            path: {{ .Values.agent.hostPaths.bpf }}
+            type: DirectoryOrCreate
+        - name: cni-bin
+          hostPath:
+            path: {{ .Values.cni.binPath }}
+            type: DirectoryOrCreate
+        - name: cni-conf
+          hostPath:
+            path: {{ .Values.cni.confPath }}
+            type: DirectoryOrCreate
+        - name: run
+          hostPath:
+            path: {{ .Values.agent.hostPaths.run }}
+            type: DirectoryOrCreate
+        - name: ipam
+          hostPath:
+            path: {{ .Values.agent.hostPaths.ipam }}
+            type: DirectoryOrCreate
+        - name: netns
+          hostPath:
+            path: /var/run/netns
+            type: DirectoryOrCreate
+        - name: netns-run
+          hostPath:
+            path: /run/netns
+            type: DirectoryOrCreate
+        - name: modules
+          hostPath:
+            path: /lib/modules
+            type: Directory
+        - name: conflist
+          configMap:
+            name: pertisk-kcni-config
+            items:
+              - key: 05-pertisk-kcni.conflist
+                path: 05-pertisk-kcni.conflist

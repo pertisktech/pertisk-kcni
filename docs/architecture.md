@@ -1,0 +1,92 @@
+# pertisk-kcni architecture
+
+Locked decisions for implementation. Task checklists live under `tasks/`.
+
+## Goal
+
+A lightweight Kubernetes CNI in Rust with an Aya eBPF data plane.
+
+MVP is IPv4, Geneve overlay, ClusterIP without kube-proxy, and Kubernetes NetworkPolicy. Dual-stack is Phase 13. L2 LoadBalancer announcement is Phase 14. CRDs are Phase 12. Helm is the install path from Phase 6.
+
+## Crate layout
+
+| Crate | Role |
+| --- | --- |
+| `pertisk-common` | Constants, `#[repr(C)]` map ABI, config, IPAM |
+| `pertisk-ebpf` | `no_std` TC programs for `bpfel-unknown-none` |
+| `pertisk-agent` | Node agent: Unix socket, IPAM, netlink, later Aya loader |
+| `pertisk-cni` | Short-lived CNI binary |
+| `pertiskctl` | CLI |
+| `pertisk-api` | CRD types (Phase 12) |
+
+## Runtime paths
+
+| Item | Value |
+| --- | --- |
+| Pin root | `/sys/fs/bpf/pertisk` |
+| Agent socket | `/run/pertisk-kcni/agent.sock` |
+| IPAM state | `/var/lib/pertisk-kcni/ipam.json` |
+| Node dummy / gateway | `pertisk-host` (holds the node gateway IP) |
+| Overlay device | `pertisk0` |
+| CNI bin | `/opt/cni/bin/pertisk-cni` |
+| CNI conf | `/etc/cni/net.d/05-pertisk-kcni.conflist` |
+
+## Names
+
+Host veth name: `ptk` plus the first 12 hex chars of `SHA-256(containerID + ":" + ifname)`. Linux interface names are at most 15 bytes. Collisions retry by extending the hash slice; a remaining collision is an error.
+
+## Kernel and CNI
+
+- Kernel floor: Linux 5.15 with bpffs, veth, clsact TC, overlay/geneve modules. TCX is used when the kernel supports it.
+- CNI spec: 1.0 for MVP. CHECK is implemented. STATUS/GC are Phase 10.
+- `pertisk-cni` talks to the agent over the Unix socket. The agent owns netlink, IPAM, and later eBPF.
+- The Helm conflist chains `pertisk-cni` and `loopback`. The node image must already provide `loopback`. The plugin itself does not invoke other CNI binaries.
+- Cluster install is Helm. The agent DaemonSet uses hostNetwork so it can start before Pods are Ready. kube-proxy stays enabled until Phase 7.
+
+## Addressing (MVP)
+
+- Cluster mode IPAM source: `Node.spec.podCIDR`
+- Lab IPAM source: configured CIDR, default `10.244.0.0/24`
+- Reserve network, gateway (`.1`), and broadcast addresses
+- Pod address uses the node CIDR prefix, with a default route via the gateway on `pertisk-host`
+- Same-node Pod traffic is redirected by TC on the host veth. Host `/32` routes stay for kubelet-to-Pod delivery. Unknown destinations inside the node CIDR are dropped so kernel forwarding is not the Pod-to-Pod path. Pods ARP for the gateway on `pertisk-host`.
+- MTU: overlay and Pod MTU default to underlay MTU minus 50, capped by the overlay device maximum. `PERTISK_MTU` may set a smaller value. Oversized packets with DF set are dropped; the datapath does not emit ICMP Fragmentation Needed yet.
+
+## Identity
+
+MVP forwarding keys endpoints by IPv4. Label identity is added in Phase 8 using a stable hash of namespace plus sorted security labels. Map ABI keeps IPv6 endpoint maps as a separate Phase 13 addition.
+
+## Packet paths
+
+Same-node (Phase 4): Pod → host veth TC (`from_container`) → endpoint map → rewrite dest MAC → `bpf_redirect_peer` to the dest host veth peer (dest Pod `eth0`).
+
+Overlay egress (Phase 5): Pod → host veth TC → remote CIDR LPM → `bpf_skb_set_tunnel_key` → redirect to Geneve `pertisk0`. Kernel Geneve encaps with VNI 42.
+
+Overlay ingress (Phase 5): kernel Geneve decap on `pertisk0` → `from_overlay` → local endpoint redirect.
+
+ClusterIP (Phase 7): Pod → service map DNAT → backend Pod; conntrack reverses the reply.
+
+Forwarding is eBPF-only: same-node redirect, overlay encap for remote CIDRs, drop for unknown local dests. Destinations outside cluster Pod CIDRs still pass to the stack. Remote peers are programmed from Node watches in Kubernetes mode, or with `pertiskctl peer add` in the lab, and stored in `peers.json`. The agent also installs a kernel route for each remote Pod CIDR via the peer InternalIP so host and kube-proxy traffic can reach remote Pods. ADD fails if the endpoint map (16384 entries) is full. If the remote agent is down, pinned overlay programs keep forwarding. Removing a peer makes that CIDR fail closed.
+
+## Failure behavior
+
+| Event | Behavior |
+| --- | --- |
+| Agent down during ADD | CNI fails; kubelet retries |
+| Duplicate ADD | Return the existing IP; do not create a second veth |
+| DEL of unknown container | Success (idempotent) |
+| DEL with netns already gone | Success; still release IP and host veth if present |
+| IPAM exhausted | ADD fails with a clear CNI error |
+
+## Capabilities (lab)
+
+DaemonSet runs privileged with hostNetwork. Required mounts: `/sys/fs/bpf`, `/opt/cni/bin`, `/etc/cni/net.d`, `/run/pertisk-kcni`, `/var/lib/pertisk-kcni`, `/var/run/netns`, and `/lib/modules`. The agent mounts bpffs if `/sys/fs/bpf` is not already a bpf filesystem. Kernel modules: `veth`, `geneve`, BPF. Later least-privilege target: `CAP_BPF`, `CAP_NET_ADMIN`, `CAP_SYS_ADMIN` only if netns setns requires it, plus bpffs and CNI mounts.
+
+## Registries
+
+- Image: `registry.tools.thaidevops.co/pertisk-kcni`
+- Chart repo: `https://charts.tools.thaidevops.co`
+
+## Out of scope for MVP
+
+Dual-stack implementation, L2 LoadBalancer announcement, BGP, encryption, L7, Gateway API, Windows, Multus.

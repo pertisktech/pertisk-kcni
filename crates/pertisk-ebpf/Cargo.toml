@@ -1,0 +1,15 @@
+[package]
+name = "pertisk-ebpf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "pertisk-ebpf"
+path = "src/main.rs"
+
+[dependencies]
+aya-ebpf = { workspace = true }
+pertisk-common = { path = "../pertisk-common", default-features = false }

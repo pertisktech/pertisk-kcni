@@ -1,0 +1,50 @@
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub const PIN_ROOT: &str = "/sys/fs/bpf/pertisk";
+pub const AGENT_SOCKET: &str = "/run/pertisk-kcni/agent.sock";
+pub const STATE_DIR: &str = "/var/lib/pertisk-kcni";
+pub const IPAM_FILE: &str = "/var/lib/pertisk-kcni/ipam.json";
+pub const OVERLAY_IFACE: &str = "pertisk0";
+pub const HOST_DUMMY: &str = "pertisk-host";
+pub const CNI_BIN: &str = "/opt/cni/bin/pertisk-cni";
+pub const CNI_CONF: &str = "/etc/cni/net.d/05-pertisk-kcni.conflist";
+
+pub const DEFAULT_POD_CIDR: &str = "10.244.0.0/24";
+pub const DEFAULT_MTU: u16 = 1500;
+pub const GENEVE_OVERHEAD: u16 = 50;
+pub const GENEVE_MAX_MTU: u16 = 65465;
+pub const IFACE_PREFIX: &str = "ptk";
+pub const IFACE_HASH_LEN: usize = 12;
+
+pub const CNI_VERSION: &str = "1.0.0";
+pub const SUPPORTED_CNI_VERSIONS: &[&str] = &["0.3.1", "0.4.0", "1.0.0"];
+
+pub const MAP_ABI_VERSION: u32 = 4;
+pub const ENDPOINT_MAP_MAX: u32 = 16384;
+pub const ROUTE_MAP_MAX: u32 = 1024;
+pub const DROP_SLOTS: u32 = 8;
+pub const DROP_PARSE: u32 = 0;
+pub const DROP_UNKNOWN_LOCAL: u32 = 1;
+pub const DROP_REDIRECT: u32 = 2;
+pub const DROP_TUNNEL: u32 = 3;
+pub const DROP_SERVICE: u32 = 4;
+pub const SERVICE_MAP_MAX: u32 = 1024;
+pub const BACKEND_MAP_MAX: u32 = 4096;
+pub const CT_MAP_MAX: u32 = 65536;
+pub const MAX_BACKENDS: u32 = 16;
+pub const GENEVE_VNI: u32 = 42;
+pub const GENEVE_PORT: u16 = 6081;
+pub const DEFAULT_EBPF_OBJECT: &str = "/usr/lib/pertisk-kcni/pertisk-ebpf";
+pub const MAP_ABI: &str = "ABI";
+pub const MAP_PASS_COUNT: &str = "PASS_COUNT";
+pub const MAP_DROP_COUNT: &str = "DROP_COUNT";
+pub const MAP_ENDPOINTS: &str = "ENDPOINTS";
+pub const MAP_NODECFG: &str = "NODECFG";
+pub const MAP_ROUTES: &str = "ROUTES";
+pub const MAP_SERVICES: &str = "SERVICES";
+pub const MAP_BACKENDS: &str = "BACKENDS";
+pub const MAP_CT_FWD: &str = "CT_FWD";
+pub const MAP_CT_REV: &str = "CT_REV";
+pub const PROG_FROM_CONTAINER: &str = "from_container";
+pub const PROG_TO_CONTAINER: &str = "to_container";
+pub const PROG_FROM_OVERLAY: &str = "from_overlay";

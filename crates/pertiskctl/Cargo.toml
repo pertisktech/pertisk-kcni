@@ -1,0 +1,18 @@
+[package]
+name = "pertiskctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "pertiskctl"
+path = "src/main.rs"
+
+[dependencies]
+pertisk-common = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

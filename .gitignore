@@ -1,0 +1,13 @@
+/target/
+/dist/
+/release/
+**/*.rs.bk
+.idea/
+.vscode/
+*.swp
+.DS_Store
+kubeconfig
+*.kubeconfig
+/ipam.json
+.env
+.env.*

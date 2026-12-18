@@ -1,6 +1,6 @@
 # Helm install design
 
-**Status:** design only. MVP chart work is in [phase-06-kubernetes.md](./phase-06-kubernetes.md). Later chart features follow Phases 9 and 12–14.  
+**Status:** MVP chart landed in Phase 6 at `deploy/helm/pertisk-kcni`. Later chart features follow Phases 9 and 12–14.  
 **Chart path:** `deploy/helm/pertisk-kcni`  
 **Release name:** `pertisk-kcni`  
 **Default namespace:** `kube-system`

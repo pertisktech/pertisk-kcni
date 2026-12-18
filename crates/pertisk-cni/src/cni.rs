@@ -1,0 +1,286 @@
+use std::env;
+use std::io::{self, Read};
+use std::time::Duration;
+
+use anyhow::{anyhow, Context, Result};
+use pertisk_common::rpc::{Request, Response};
+use pertisk_common::{Config, CNI_VERSION, SUPPORTED_CNI_VERSIONS};
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+#[derive(Debug, Deserialize)]
+struct NetConf {
+    #[serde(rename = "cniVersion")]
+    cni_version: Option<String>,
+    #[serde(rename = "type")]
+    plugin_type: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct VersionResult {
+    #[serde(rename = "cniVersion")]
+    cni_version: String,
+    #[serde(rename = "supportedVersions")]
+    supported_versions: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct AddResult {
+    #[serde(rename = "cniVersion")]
+    cni_version: String,
+    interfaces: Vec<Iface>,
+    ips: Vec<IpResult>,
+    routes: Vec<Route>,
+}
+
+#[derive(Debug, Serialize)]
+struct Iface {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mac: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sandbox: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct IpResult {
+    address: String,
+    gateway: String,
+    interface: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct Route {
+    dst: String,
+}
+
+pub fn run() -> Result<()> {
+    let command = env::var("CNI_COMMAND").unwrap_or_default();
+    match command.as_str() {
+        "VERSION" => {
+            let result = VersionResult {
+                cni_version: CNI_VERSION.to_string(),
+                supported_versions: SUPPORTED_CNI_VERSIONS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+            };
+            println!("{}", serde_json::to_string(&result)?);
+            Ok(())
+        }
+        "ADD" => cmd_add(),
+        "DEL" => cmd_del(),
+        "CHECK" => cmd_check(),
+        other => Err(anyhow!("unsupported CNI_COMMAND {other}")),
+    }
+}
+
+fn cmd_add() -> Result<()> {
+    let args = Args::from_env()?;
+    let conf = read_conf()?;
+    validate_conf(&conf)?;
+    let resp = rpc(Request::Add {
+        container_id: args.container_id.clone(),
+        ifname: args.ifname.clone(),
+        netns: args.netns.clone(),
+        pod_namespace: args.pod_namespace.clone(),
+        pod_name: args.pod_name.clone(),
+        pod_uid: args.pod_uid.clone(),
+    })?;
+    if !resp.ok {
+        return Err(anyhow!(resp.error.unwrap_or_else(|| "ADD failed".into())));
+    }
+    let ip = resp.ip.ok_or_else(|| anyhow!("ADD response missing ip"))?;
+    let prefix = resp.prefix.unwrap_or(24);
+    let gateway = resp
+        .gateway
+        .ok_or_else(|| anyhow!("ADD response missing gateway"))?;
+    let result = AddResult {
+        cni_version: conf.cni_version.unwrap_or_else(|| CNI_VERSION.to_string()),
+        interfaces: vec![
+            Iface {
+                name: resp.host_veth.unwrap_or_default(),
+                mac: None,
+                sandbox: None,
+            },
+            Iface {
+                name: args.ifname.clone(),
+                mac: None,
+                sandbox: Some(args.netns.clone()),
+            },
+        ],
+        ips: vec![IpResult {
+            address: format!("{ip}/{prefix}"),
+            gateway: gateway.to_string(),
+            interface: 1,
+        }],
+        routes: vec![Route {
+            dst: "0.0.0.0/0".into(),
+        }],
+    };
+    println!("{}", serde_json::to_string(&result)?);
+    Ok(())
+}
+
+fn cmd_del() -> Result<()> {
+    let args = Args::from_env_optional_netns()?;
+    let _ = read_conf().ok();
+    let resp = rpc(Request::Del {
+        container_id: args.container_id,
+        ifname: args.ifname,
+        netns: args.netns,
+    })?;
+    if !resp.ok {
+        return Err(anyhow!(resp.error.unwrap_or_else(|| "DEL failed".into())));
+    }
+    Ok(())
+}
+
+fn cmd_check() -> Result<()> {
+    let args = Args::from_env()?;
+    let _ = read_conf()?;
+    let resp = rpc(Request::Check {
+        container_id: args.container_id,
+        ifname: args.ifname,
+        netns: args.netns,
+    })?;
+    if !resp.ok {
+        return Err(anyhow!(resp.error.unwrap_or_else(|| "CHECK failed".into())));
+    }
+    Ok(())
+}
+
+fn rpc(req: Request) -> Result<Response> {
+    let cfg = Config::from_env();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async move {
+        let stream = tokio::time::timeout(
+            Duration::from_secs(5),
+            UnixStream::connect(&cfg.socket_path),
+        )
+        .await
+        .context("connect to agent timed out")?
+        .with_context(|| format!("connect {}", cfg.socket_path.display()))?;
+        let (reader, mut writer) = stream.into_split();
+        let mut payload = serde_json::to_vec(&req)?;
+        payload.push(b'\n');
+        writer.write_all(&payload).await?;
+        writer.flush().await?;
+        let mut lines = BufReader::new(reader).lines();
+        let line = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+            .await
+            .context("agent response timed out")??
+            .ok_or_else(|| anyhow!("agent closed connection"))?;
+        Ok(serde_json::from_str(&line)?)
+    })
+}
+
+fn read_conf() -> Result<NetConf> {
+    let mut buf = String::new();
+    io::stdin().read_to_string(&mut buf)?;
+    if buf.trim().is_empty() {
+        return Ok(NetConf {
+            cni_version: Some(CNI_VERSION.to_string()),
+            plugin_type: None,
+        });
+    }
+    serde_json::from_str(&buf).context("parse CNI config")
+}
+
+fn validate_conf(conf: &NetConf) -> Result<()> {
+    if let Some(version) = &conf.cni_version {
+        if !SUPPORTED_CNI_VERSIONS.contains(&version.as_str()) {
+            return Err(anyhow!("unsupported cniVersion {version}"));
+        }
+    }
+    if let Some(t) = &conf.plugin_type {
+        if t != "pertisk-cni" {
+            return Err(anyhow!("unexpected plugin type {t}"));
+        }
+    }
+    Ok(())
+}
+
+struct Args {
+    container_id: String,
+    netns: String,
+    ifname: String,
+    pod_namespace: String,
+    pod_name: String,
+    pod_uid: String,
+}
+
+impl Args {
+    fn from_env() -> Result<Self> {
+        let _ = env::var("CNI_PATH");
+        let cni_args = parse_cni_args(&env::var("CNI_ARGS").unwrap_or_default());
+        Ok(Self {
+            container_id: required("CNI_CONTAINERID")?,
+            netns: required("CNI_NETNS")?,
+            ifname: env::var("CNI_IFNAME").unwrap_or_else(|_| "eth0".into()),
+            pod_namespace: cni_args
+                .get("K8S_POD_NAMESPACE")
+                .cloned()
+                .unwrap_or_default(),
+            pod_name: cni_args.get("K8S_POD_NAME").cloned().unwrap_or_default(),
+            pod_uid: cni_args.get("K8S_POD_UID").cloned().unwrap_or_default(),
+        })
+    }
+
+    fn from_env_optional_netns() -> Result<Self> {
+        let _ = env::var("CNI_PATH");
+        let cni_args = parse_cni_args(&env::var("CNI_ARGS").unwrap_or_default());
+        Ok(Self {
+            container_id: required("CNI_CONTAINERID")?,
+            netns: env::var("CNI_NETNS").unwrap_or_default(),
+            ifname: env::var("CNI_IFNAME").unwrap_or_else(|_| "eth0".into()),
+            pod_namespace: cni_args
+                .get("K8S_POD_NAMESPACE")
+                .cloned()
+                .unwrap_or_default(),
+            pod_name: cni_args.get("K8S_POD_NAME").cloned().unwrap_or_default(),
+            pod_uid: cni_args.get("K8S_POD_UID").cloned().unwrap_or_default(),
+        })
+    }
+}
+
+fn parse_cni_args(raw: &str) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for part in raw.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Some((key, value)) = part.split_once('=') {
+            out.insert(key.trim().to_string(), value.trim().to_string());
+        }
+    }
+    out
+}
+
+fn required(key: &str) -> Result<String> {
+    env::var(key).with_context(|| format!("missing {key}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cni_args;
+
+    #[test]
+    fn parses_kubernetes_cni_args() {
+        let args = parse_cni_args(
+            "IgnoreUnknown=1;K8S_POD_NAMESPACE=kube-system;K8S_POD_NAME=coredns;K8S_POD_INFRA_CONTAINER_ID=abc",
+        );
+        assert_eq!(
+            args.get("K8S_POD_NAMESPACE").map(String::as_str),
+            Some("kube-system")
+        );
+        assert_eq!(
+            args.get("K8S_POD_NAME").map(String::as_str),
+            Some("coredns")
+        );
+    }
+}

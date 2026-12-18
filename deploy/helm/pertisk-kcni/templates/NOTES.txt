@@ -1,0 +1,21 @@
+pertisk-kcni is installed.
+
+Nodes stay NotReady until the agent writes {{ .Values.cni.confPath }}/{{ .Values.cni.confFile }}.
+The agent runs on hostNetwork before Pod networking is Ready.
+
+Wait for rollout:
+  kubectl -n {{ .Release.Namespace }} rollout status daemonset/{{ include "pertisk-kcni.fullname" . }}
+  kubectl get nodes
+
+{{- if .Values.kubeProxyReplacement }}
+kube-proxy replacement is enabled. Create the cluster with kube-proxy disabled.
+Agent API access uses k8sServiceHost={{ .Values.k8sServiceHost }}:{{ .Values.k8sServicePort }}.
+{{- else }}
+kube-proxy is still expected. ClusterIP replacement is off.
+{{- end }}
+
+Uninstall leaves host leftovers:
+  {{ .Values.cni.binPath }}/pertisk-cni
+  {{ .Values.cni.confPath }}/{{ .Values.cni.confFile }}
+  {{ .Values.agent.hostPaths.bpf }}/pertisk
+  {{ .Values.agent.hostPaths.ipam }}

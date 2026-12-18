@@ -1,0 +1,16 @@
+{{- if .Values.rbac.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "pertisk-kcni.fullname" . }}
+  labels:
+    {{- include "pertisk-kcni.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "pertisk-kcni.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pertisk-kcni.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

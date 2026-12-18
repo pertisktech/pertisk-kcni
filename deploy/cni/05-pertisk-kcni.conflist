@@ -1,0 +1,18 @@
+{
+  "cniVersion": "1.0.0",
+  "name": "pertisk-kcni",
+  "plugins": [
+    {
+      "type": "pertisk-cni"
+    },
+    {
+      "type": "loopback"
+    },
+    {
+      "type": "portmap",
+      "capabilities": {
+        "portMappings": true
+      }
+    }
+  ]
+}

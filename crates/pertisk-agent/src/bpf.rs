@@ -1,0 +1,90 @@
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{Dataplane, EndpointDump, ServiceProgram};
+
+#[cfg(not(target_os = "linux"))]
+use anyhow::Result;
+#[cfg(not(target_os = "linux"))]
+use pertisk_common::Config;
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Debug)]
+pub struct EndpointDump {
+    pub ip: std::net::Ipv4Addr,
+    pub ifindex: u32,
+    pub host_mac: [u8; 6],
+    pub pod_mac: [u8; 6],
+}
+
+#[cfg(not(target_os = "linux"))]
+pub struct Dataplane;
+
+#[cfg(not(target_os = "linux"))]
+impl Dataplane {
+    pub fn load(_cfg: &Config, _overlay_ifindex: u32) -> Result<Self> {
+        Ok(Self)
+    }
+
+    pub fn add_peer(&mut self, _peer: &crate::peers::Peer) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn del_peer(&mut self, _cidr: &str) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn attach_endpoint(
+        &mut self,
+        _host_veth: &str,
+        _ifindex: u32,
+        _ip: std::net::Ipv4Addr,
+        _host_mac: [u8; 6],
+        _pod_mac: [u8; 6],
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn detach_endpoint(
+        &mut self,
+        _ifindex: u32,
+        _ip: Option<std::net::Ipv4Addr>,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn attached(&self) -> Vec<u32> {
+        Vec::new()
+    }
+
+    pub fn pin_path(&self) -> &std::path::Path {
+        std::path::Path::new("")
+    }
+
+    pub fn pass_count(&self) -> u64 {
+        0
+    }
+
+    pub fn drop_counts(&self) -> Vec<u64> {
+        Vec::new()
+    }
+
+    pub fn endpoints(&self) -> Result<Vec<EndpointDump>> {
+        Ok(Vec::new())
+    }
+
+    pub fn replace_services(&mut self, _services: &[ServiceProgram]) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct ServiceProgram {
+    pub vip: std::net::Ipv4Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub id: u32,
+    pub backends: Vec<(std::net::Ipv4Addr, u16)>,
+}

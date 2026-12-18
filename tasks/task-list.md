@@ -6,70 +6,70 @@ MVP is Phases 0–8.
 
 ## Phase 0 — Scope
 
-- [ ] Lock MVP: IPv4, overlay, ClusterIP, NetworkPolicy, all-Rust
-- [ ] Set kernel floor, CNI spec target, pin path, socket path, veth naming
-- [ ] Study CNI spec, NovaNet, Sarena, Emerita, Cilium datapath
-- [ ] Write crate layout and packet-path sketch
-- [ ] Record out-of-scope items (BGP, encryption, L7)
-- [ ] Confirm CRD API group and that MVP does not require CRDs
-- [ ] Confirm dual-stack is Phase 13 and L2 LoadBalancer announcement is Phase 14
-- [ ] Confirm Helm is the supported cluster install path
+- [x] Lock MVP: IPv4, overlay, ClusterIP, NetworkPolicy, all-Rust
+- [x] Set kernel floor, CNI spec target, pin path, socket path, veth naming
+- [x] Study CNI spec, NovaNet, Sarena, Emerita, Cilium datapath
+- [x] Write crate layout and packet-path sketch
+- [x] Record out-of-scope items (BGP, encryption, L7)
+- [x] Confirm CRD API group and that MVP does not require CRDs
+- [x] Confirm dual-stack is Phase 13 and L2 LoadBalancer announcement is Phase 14
+- [x] Confirm Helm is the supported cluster install path
 
 File: [phase-00-scope.md](./phase-00-scope.md)
 
 ## Phase 1 — Toolchain
 
-- [ ] Cargo workspace: `pertisk-common`, `pertisk-ebpf`, `pertisk-agent`, `pertisk-cni`, `pertiskctl`
-- [ ] Nightly + `rust-src` + `bpf-linker` eBPF build
-- [ ] Docker eBPF build for macOS
-- [ ] Skeleton binaries and CI build jobs
+- [x] Cargo workspace: `pertisk-common`, `pertisk-ebpf`, `pertisk-agent`, `pertisk-cni`, `pertiskctl`
+- [x] Nightly + `rust-src` + `bpf-linker` eBPF build
+- [x] Docker eBPF build for macOS
+- [x] Skeleton binaries and CI build jobs
 
 File: [phase-01-toolchain.md](./phase-01-toolchain.md)
 
 ## Phase 2 — CNI plumbing
 
-- [ ] CNI VERSION / ADD / DEL / CHECK
-- [ ] Netns, veth, address, route, MTU
-- [ ] Node-local IPAM with disk persistence
-- [ ] Agent Unix socket
-- [ ] Same-node ping via temporary kernel datapath
-- [ ] kind node Ready
+- [x] CNI VERSION / ADD / DEL / CHECK
+- [x] Netns, veth, address, route, MTU
+- [x] Node-local IPAM with disk persistence
+- [x] Agent Unix socket
+- [x] Same-node ping via temporary kernel datapath
+- [x] kind node Ready
 
 File: [phase-02-cni-plugin.md](./phase-02-cni-plugin.md)
 
 ## Phase 3 — eBPF load and pin
 
-- [ ] Pass-through TC programs on host veth
-- [ ] Aya load, attach, pin under `/sys/fs/bpf/pertisk`
-- [ ] Pins survive CNI exit and agent reload
+- [x] Pass-through TC programs on host veth
+- [x] Aya load, attach, pin under `/sys/fs/bpf/pertisk`
+- [x] Pins survive CNI exit and agent reload
 
 File: [phase-03-ebpf-dataplane.md](./phase-03-ebpf-dataplane.md)
 
 ## Phase 4 — Same-node eBPF
 
-- [ ] Endpoint map and `bpf_redirect` between local Pods
-- [ ] Drop counters
-- [ ] Remove kernel same-node shortcut
-- [ ] Restart and DEL tests
+- [x] Endpoint map and `bpf_redirect` between local Pods
+- [x] Drop counters
+- [x] Remove kernel same-node shortcut
+- [x] Restart and DEL tests
 
 File: [phase-04-same-node.md](./phase-04-same-node.md)
 
 ## Phase 5 — Cross-node overlay
 
-- [ ] Geneve or VXLAN device and MTU rule
-- [ ] Encap / decap programs
-- [ ] Static two-node lab: ping and TCP
+- [x] Geneve or VXLAN device and MTU rule
+- [x] Encap / decap programs
+- [x] Static two-node lab: ping and TCP
 
 File: [phase-05-cross-node.md](./phase-05-cross-node.md)
 
 ## Phase 6 — Kubernetes
 
-- [ ] Helm chart `deploy/helm/pertisk-kcni`
-- [ ] DaemonSet, CNI install, conflist, RBAC
-- [ ] IPAM from `Node.spec.podCIDR`
-- [ ] Node and Pod watches, overlay peer programming
-- [ ] Restart reconcile
-- [ ] Two-node kind Ready, CoreDNS Ready, cross-node ping after Helm install
+- [x] Helm chart `deploy/helm/pertisk-kcni`
+- [x] DaemonSet, CNI install, conflist, RBAC
+- [x] IPAM from `Node.spec.podCIDR`
+- [x] Node and Pod watches, overlay peer programming
+- [x] Restart reconcile
+- [x] Two-node kind Ready, CoreDNS Ready, cross-node ping after Helm install
 
 File: [phase-06-kubernetes.md](./phase-06-kubernetes.md)  
 Design: [helm-design.md](./helm-design.md)

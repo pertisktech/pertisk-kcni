@@ -1,0 +1,528 @@
+use std::ffi::CString;
+use std::fs;
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Context, Result};
+use aya::maps::lpm_trie::{Key, LpmTrie};
+use aya::maps::{Array, HashMap};
+use aya::programs::links::FdLink;
+use aya::programs::{tc, SchedClassifier, TcAttachType};
+use aya::{Ebpf, EbpfLoader};
+use pertisk_common::{
+    ipv4_lpm_data, BackendKey, BackendVal, Config, EndpointV4, NodeCfg, RemoteNode, ServiceKey,
+    ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX, GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION, MAP_BACKENDS,
+    MAP_DROP_COUNT, MAP_ENDPOINTS, MAP_NODECFG, MAP_PASS_COUNT, MAP_ROUTES, MAP_SERVICES,
+    MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER, PROG_FROM_OVERLAY, PROG_TO_CONTAINER,
+};
+
+use crate::peers::{self, Peer};
+use tracing::info;
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct EndpointVal(EndpointV4);
+
+unsafe impl aya::Pod for EndpointVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct NodeCfgVal(NodeCfg);
+
+unsafe impl aya::Pod for NodeCfgVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct RemoteVal(RemoteNode);
+
+unsafe impl aya::Pod for RemoteVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct ServiceKeyVal(ServiceKey);
+unsafe impl aya::Pod for ServiceKeyVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct ServiceValWrap(ServiceVal);
+unsafe impl aya::Pod for ServiceValWrap {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct BackendKeyVal(BackendKey);
+unsafe impl aya::Pod for BackendKeyVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct BackendValWrap(BackendVal);
+unsafe impl aya::Pod for BackendValWrap {}
+
+#[derive(Clone, Debug)]
+pub struct ServiceProgram {
+    pub vip: Ipv4Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub id: u32,
+    pub backends: Vec<(Ipv4Addr, u16)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EndpointDump {
+    pub ip: Ipv4Addr,
+    pub ifindex: u32,
+    pub host_mac: [u8; 6],
+    pub pod_mac: [u8; 6],
+}
+
+pub struct Dataplane {
+    bpf: Ebpf,
+    pin_path: PathBuf,
+    attached: Vec<u32>,
+}
+
+impl Dataplane {
+    pub fn load(cfg: &Config, overlay_ifindex: u32) -> Result<Self> {
+        ensure_bpffs()?;
+        fs::create_dir_all(&cfg.pin_path)
+            .with_context(|| format!("create pin dir {}", cfg.pin_path.display()))?;
+        fs::create_dir_all(cfg.pin_path.join("links"))?;
+        fs::create_dir_all(cfg.pin_path.join("progs"))?;
+
+        if !cfg.ebpf_object.exists() {
+            anyhow::bail!(
+                "eBPF object {} not found; set PERTISK_EBPF_OBJECT",
+                cfg.ebpf_object.display()
+            );
+        }
+
+        let mut bpf = EbpfLoader::new()
+            .default_map_pin_directory(&cfg.pin_path)
+            .load_file(&cfg.ebpf_object)
+            .with_context(|| format!("load {}", cfg.ebpf_object.display()))?;
+
+        check_abi(&mut bpf)?;
+        load_and_pin_program(&mut bpf, PROG_FROM_CONTAINER, &cfg.pin_path)?;
+        load_and_pin_program(&mut bpf, PROG_TO_CONTAINER, &cfg.pin_path)?;
+        load_and_pin_program(&mut bpf, PROG_FROM_OVERLAY, &cfg.pin_path)?;
+        clear_link_pins(&cfg.pin_path)?;
+        write_abi(&mut bpf)?;
+        write_nodecfg(&mut bpf, &cfg.pod_cidr, overlay_ifindex)?;
+
+        info!(
+            pin = %cfg.pin_path.display(),
+            object = %cfg.ebpf_object.display(),
+            max_endpoints = ENDPOINT_MAP_MAX,
+            overlay_ifindex,
+            "eBPF dataplane loaded"
+        );
+
+        let mut dp = Self {
+            bpf,
+            pin_path: cfg.pin_path.clone(),
+            attached: Vec::new(),
+        };
+        dp.attach_overlay(overlay_ifindex)?;
+        dp.pin_service_maps()?;
+        Ok(dp)
+    }
+
+    fn pin_service_maps(&mut self) -> Result<()> {
+        let _: HashMap<_, ServiceKeyVal, ServiceValWrap> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_SERVICES)
+                .ok_or_else(|| anyhow!("missing {MAP_SERVICES} map"))?,
+        )?;
+        let _: HashMap<_, BackendKeyVal, BackendValWrap> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_BACKENDS)
+                .ok_or_else(|| anyhow!("missing {MAP_BACKENDS} map"))?,
+        )?;
+        Ok(())
+    }
+
+    pub fn replace_services(&mut self, services: &[ServiceProgram]) -> Result<()> {
+        {
+            let mut svc_map: HashMap<_, ServiceKeyVal, ServiceValWrap> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_SERVICES)
+                    .ok_or_else(|| anyhow!("missing {MAP_SERVICES} map"))?,
+            )?;
+            let existing_svc: Vec<ServiceKeyVal> = svc_map.keys().collect::<Result<Vec<_>, _>>()?;
+            for key in existing_svc {
+                let _ = svc_map.remove(&key);
+            }
+            for svc in services {
+                let count = svc.backends.len().min(MAX_BACKENDS as usize) as u32;
+                if count == 0 {
+                    continue;
+                }
+                svc_map.insert(
+                    &ServiceKeyVal(ServiceKey {
+                        vip: u32::from(svc.vip),
+                        port: svc.port,
+                        proto: svc.proto,
+                        pad: 0,
+                    }),
+                    &ServiceValWrap(ServiceVal { id: svc.id, count }),
+                    0,
+                )?;
+            }
+        }
+        {
+            let mut backend_map: HashMap<_, BackendKeyVal, BackendValWrap> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_BACKENDS)
+                    .ok_or_else(|| anyhow!("missing {MAP_BACKENDS} map"))?,
+            )?;
+            let existing_be: Vec<BackendKeyVal> =
+                backend_map.keys().collect::<Result<Vec<_>, _>>()?;
+            for key in existing_be {
+                let _ = backend_map.remove(&key);
+            }
+            for svc in services {
+                for (slot, (ip, port)) in svc.backends.iter().take(MAX_BACKENDS as usize).enumerate()
+                {
+                    backend_map.insert(
+                        &BackendKeyVal(BackendKey {
+                            id: svc.id,
+                            slot: slot as u32,
+                        }),
+                        &BackendValWrap(BackendVal {
+                            ip: u32::from(*ip),
+                            port: *port,
+                            pad: 0,
+                        }),
+                        0,
+                    )?;
+                }
+            }
+        }
+        info!(services = services.len(), "programmed ClusterIP services");
+        Ok(())
+    }
+
+    pub fn attach_overlay(&mut self, ifindex: u32) -> Result<()> {
+        self.attach_named(
+            OVERLAY_IFACE,
+            ifindex,
+            TcAttachType::Ingress,
+            "overlay",
+            PROG_FROM_OVERLAY,
+        )
+    }
+
+    pub fn add_peer(&mut self, peer: &Peer) -> Result<()> {
+        let (network, prefix) = peers::parse_cidr(&peer.cidr)?;
+        let mut routes: LpmTrie<_, u32, RemoteVal> = LpmTrie::try_from(
+            self.bpf
+                .map_mut(MAP_ROUTES)
+                .ok_or_else(|| anyhow!("missing {MAP_ROUTES} map"))?,
+        )?;
+        let key = Key::new(prefix, ipv4_lpm_data(u32::from(network)));
+        routes
+            .insert(
+                &key,
+                &RemoteVal(RemoteNode {
+                    underlay: u32::from(peer.underlay),
+                }),
+                0,
+            )
+            .with_context(|| format!("insert route {}", peer.cidr))?;
+        info!(cidr = %peer.cidr, underlay = %peer.underlay, "programmed overlay peer");
+        Ok(())
+    }
+
+    pub fn del_peer(&mut self, cidr: &str) -> Result<()> {
+        let (network, prefix) = peers::parse_cidr(cidr)?;
+        let mut routes: LpmTrie<_, u32, RemoteVal> = LpmTrie::try_from(
+            self.bpf
+                .map_mut(MAP_ROUTES)
+                .ok_or_else(|| anyhow!("missing {MAP_ROUTES} map"))?,
+        )?;
+        let key = Key::new(prefix, ipv4_lpm_data(u32::from(network)));
+        let _ = routes.remove(&key);
+        info!(%cidr, "removed overlay peer");
+        Ok(())
+    }
+
+    pub fn attach_endpoint(
+        &mut self,
+        host_veth: &str,
+        ifindex: u32,
+        ip: Ipv4Addr,
+        host_mac: [u8; 6],
+        pod_mac: [u8; 6],
+    ) -> Result<()> {
+        self.attach_iface(host_veth, ifindex, TcAttachType::Ingress, "from")?;
+        self.attach_iface(host_veth, ifindex, TcAttachType::Egress, "to")?;
+        let mut endpoints: HashMap<_, u32, EndpointVal> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_ENDPOINTS)
+                .ok_or_else(|| anyhow!("missing {MAP_ENDPOINTS} map"))?,
+        )?;
+        endpoints
+            .insert(
+                &u32::from(ip),
+                &EndpointVal(EndpointV4 {
+                    ifindex,
+                    host_mac,
+                    pod_mac,
+                    flags: 0,
+                }),
+                0,
+            )
+            .with_context(|| {
+                format!("endpoint map full ({ENDPOINT_MAP_MAX} entries) or insert failed for {ip}")
+            })?;
+        if !self.attached.contains(&ifindex) {
+            self.attached.push(ifindex);
+        }
+        info!(iface = host_veth, ifindex, %ip, "attached TC programs");
+        Ok(())
+    }
+
+    pub fn detach_endpoint(&mut self, ifindex: u32, ip: Option<Ipv4Addr>) -> Result<()> {
+        if let Some(ip) = ip {
+            if let Some(map) = self.bpf.map_mut(MAP_ENDPOINTS) {
+                let mut endpoints: HashMap<_, u32, EndpointVal> = HashMap::try_from(map)?;
+                let _ = endpoints.remove(&u32::from(ip));
+            }
+        }
+        if ifindex != 0 {
+            for suffix in ["from", "to"] {
+                let path = self.link_path(ifindex, suffix);
+                if path.exists() {
+                    fs::remove_file(&path).with_context(|| format!("unpin {}", path.display()))?;
+                }
+            }
+            self.attached.retain(|idx| *idx != ifindex);
+        }
+        Ok(())
+    }
+
+    pub fn attached(&self) -> Vec<u32> {
+        self.attached.clone()
+    }
+
+    pub fn pin_path(&self) -> &Path {
+        &self.pin_path
+    }
+
+    pub fn pass_count(&self) -> u64 {
+        let Some(map) = self.bpf.map(MAP_PASS_COUNT) else {
+            return 0;
+        };
+        Array::<_, u64>::try_from(map)
+            .ok()
+            .and_then(|m| m.get(&0, 0).ok())
+            .unwrap_or(0)
+    }
+
+    pub fn drop_counts(&self) -> Vec<u64> {
+        let Some(raw) = self.bpf.map(MAP_DROP_COUNT) else {
+            return vec![0; DROP_SLOTS as usize];
+        };
+        let Ok(map) = Array::<_, u64>::try_from(raw) else {
+            return vec![0; DROP_SLOTS as usize];
+        };
+        (0..DROP_SLOTS)
+            .map(|i| map.get(&i, 0).unwrap_or(0))
+            .collect()
+    }
+
+    pub fn endpoints(&self) -> Result<Vec<EndpointDump>> {
+        let map: HashMap<_, u32, EndpointVal> = HashMap::try_from(
+            self.bpf
+                .map(MAP_ENDPOINTS)
+                .ok_or_else(|| anyhow!("missing {MAP_ENDPOINTS} map"))?,
+        )?;
+        let mut out = Vec::new();
+        for key in map.keys() {
+            let key = key?;
+            let val = map.get(&key, 0)?;
+            out.push(EndpointDump {
+                ip: Ipv4Addr::from(key),
+                ifindex: val.0.ifindex,
+                host_mac: val.0.host_mac,
+                pod_mac: val.0.pod_mac,
+            });
+        }
+        out.sort_by_key(|e| u32::from(e.ip));
+        Ok(out)
+    }
+
+    fn attach_iface(
+        &mut self,
+        host_veth: &str,
+        ifindex: u32,
+        attach_type: TcAttachType,
+        suffix: &str,
+    ) -> Result<()> {
+        let pin = self.link_path(ifindex, suffix);
+        if pin.exists() {
+            return Ok(());
+        }
+        let prog_name = if suffix == "from" {
+            PROG_FROM_CONTAINER
+        } else {
+            PROG_TO_CONTAINER
+        };
+        self.attach_named(host_veth, ifindex, attach_type, suffix, prog_name)
+    }
+
+    fn attach_named(
+        &mut self,
+        iface_name: &str,
+        ifindex: u32,
+        attach_type: TcAttachType,
+        suffix: &str,
+        prog_name: &str,
+    ) -> Result<()> {
+        let pin = self.link_path(ifindex, suffix);
+        if pin.exists() {
+            return Ok(());
+        }
+        let iface = CString::new(iface_name).context("interface name contains NUL")?;
+        let _ = tc::qdisc_add_clsact(iface.as_c_str());
+        let prog: &mut SchedClassifier = self
+            .bpf
+            .program_mut(prog_name)
+            .ok_or_else(|| anyhow!("missing program {prog_name}"))?
+            .try_into()?;
+        let link_id = prog
+            .attach(iface.as_c_str(), attach_type)
+            .with_context(|| format!("attach {prog_name} to {iface_name}"))?;
+        let link = prog.take_link(link_id)?;
+        let fd_link = FdLink::try_from(link)
+            .map_err(|err| anyhow!("pin requires an fd-backed TC link on {iface_name}: {err}"))?;
+        fd_link
+            .pin(&pin)
+            .with_context(|| format!("pin link {}", pin.display()))?;
+        Ok(())
+    }
+
+    fn link_path(&self, ifindex: u32, suffix: &str) -> PathBuf {
+        self.pin_path
+            .join("links")
+            .join(format!("{ifindex}-{suffix}"))
+    }
+}
+
+fn ensure_bpffs() -> Result<()> {
+    let path = Path::new("/sys/fs/bpf");
+    if !path.exists() {
+        fs::create_dir_all(path).context("create /sys/fs/bpf")?;
+    }
+    let mounted = fs::read_to_string("/proc/mounts")
+        .unwrap_or_default()
+        .lines()
+        .any(|line| {
+            let mut parts = line.split_whitespace();
+            let _src = parts.next();
+            parts.next() == Some("/sys/fs/bpf") && parts.next() == Some("bpf")
+        });
+    if !mounted {
+        let status = std::process::Command::new("mount")
+            .args(["-t", "bpf", "bpffs", "/sys/fs/bpf"])
+            .status()
+            .context("mount bpffs")?;
+        if !status.success() {
+            anyhow::bail!("bpffs is not mounted at /sys/fs/bpf");
+        }
+    }
+    Ok(())
+}
+
+fn check_abi(bpf: &mut Ebpf) -> Result<()> {
+    let abi: Array<_, u32> = Array::try_from(
+        bpf.map_mut(MAP_ABI)
+            .ok_or_else(|| anyhow!("missing {MAP_ABI} map"))?,
+    )?;
+    let version = abi.get(&0, 0).unwrap_or(0);
+    if version != 0 && version != MAP_ABI_VERSION {
+        anyhow::bail!(
+            "pinned map ABI {version} does not match agent ABI {MAP_ABI_VERSION}; wipe {} and restart",
+            "the pin directory"
+        );
+    }
+    Ok(())
+}
+
+fn write_abi(bpf: &mut Ebpf) -> Result<()> {
+    let mut abi: Array<_, u32> = Array::try_from(
+        bpf.map_mut(MAP_ABI)
+            .ok_or_else(|| anyhow!("missing {MAP_ABI} map"))?,
+    )?;
+    abi.set(0, &MAP_ABI_VERSION, 0)?;
+    Ok(())
+}
+
+fn write_nodecfg(bpf: &mut Ebpf, cidr: &str, overlay_ifindex: u32) -> Result<()> {
+    let (network, prefix, gateway) = parse_cidr(cidr)?;
+    let mut map: Array<_, NodeCfgVal> = Array::try_from(
+        bpf.map_mut(MAP_NODECFG)
+            .ok_or_else(|| anyhow!("missing {MAP_NODECFG} map"))?,
+    )?;
+    map.set(
+        0,
+        &NodeCfgVal(NodeCfg {
+            network: u32::from(network),
+            gateway: u32::from(gateway),
+            prefix: u32::from(prefix),
+            overlay_ifindex,
+            tunnel_id: GENEVE_VNI,
+        }),
+        0,
+    )?;
+    Ok(())
+}
+
+fn parse_cidr(cidr: &str) -> Result<(Ipv4Addr, u8, Ipv4Addr)> {
+    let (addr, prefix) = cidr
+        .split_once('/')
+        .ok_or_else(|| anyhow!("invalid CIDR {cidr}"))?;
+    let ip: Ipv4Addr = addr
+        .parse()
+        .with_context(|| format!("invalid CIDR {cidr}"))?;
+    let prefix: u8 = prefix
+        .parse()
+        .with_context(|| format!("invalid CIDR {cidr}"))?;
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
+    let network = Ipv4Addr::from(u32::from(ip) & mask);
+    let gateway = Ipv4Addr::from(u32::from(network) + 1);
+    Ok((network, prefix, gateway))
+}
+
+fn clear_link_pins(pin_path: &Path) -> Result<()> {
+    let dir = pin_path.join("links");
+    if !dir.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(&dir)? {
+        let path = entry?.path();
+        if path.is_file() {
+            fs::remove_file(&path).with_context(|| format!("unpin {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn load_and_pin_program(bpf: &mut Ebpf, name: &str, pin_path: &Path) -> Result<()> {
+    let prog: &mut SchedClassifier = bpf
+        .program_mut(name)
+        .ok_or_else(|| anyhow!("missing program {name}"))?
+        .try_into()?;
+    prog.load()
+        .with_context(|| format!("load program {name}; check verifier log"))?;
+    let pin = pin_path.join("progs").join(name);
+    if pin.exists() {
+        fs::remove_file(&pin)?;
+    }
+    prog.pin(&pin)
+        .with_context(|| format!("pin program {}", pin.display()))?;
+    Ok(())
+}

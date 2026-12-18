@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pertisk-kcni-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pertisk-kcni.labels" . | nindent 4 }}
+data:
+  PERTISK_LOG: {{ .Values.config.logLevel | quote }}
+  PERTISK_CLUSTER_CIDR: {{ .Values.config.clusterCIDR | quote }}
+  PERTISK_MTU: {{ .Values.config.mtu | quote }}
+  PERTISK_CNI_EXCLUSIVE: {{ ternary "1" "0" .Values.cni.exclusive | quote }}
+  PERTISK_CNI_BIN_DST: {{ printf "%s/pertisk-cni" .Values.cni.binPath | quote }}
+  PERTISK_CNI_CONF_DST: {{ printf "%s/%s" .Values.cni.confPath .Values.cni.confFile | quote }}
+  05-pertisk-kcni.conflist: |
+    {
+      "cniVersion": "1.0.0",
+      "name": "pertisk-kcni",
+      "plugins": [
+        {
+          "type": "pertisk-cni",
+          "mtu": {{ .Values.config.mtu }}
+        },
+        {
+          "type": "loopback"
+        }
+      ]
+    }
