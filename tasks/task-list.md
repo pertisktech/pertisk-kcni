@@ -76,16 +76,16 @@ Design: [helm-design.md](./helm-design.md)
 
 ## Phase 7 — Services
 
-- [ ] Watch Service and EndpointSlice
-- [ ] ClusterIP datapath, conntrack, hairpin
-- [ ] DNS and `kubernetes.default` with kube-proxy off
+- [x] Watch Service and EndpointSlice
+- [x] ClusterIP datapath, conntrack, hairpin
+- [x] DNS and `kubernetes.default` with kube-proxy off
 
 File: [phase-07-services.md](./phase-07-services.md)
 
 ## Phase 8 — NetworkPolicy (MVP complete)
 
-- [ ] Compile Kubernetes NetworkPolicy
-- [ ] Ingress and egress L3/L4 enforcement
+- [x] Compile Kubernetes NetworkPolicy
+- [x] Ingress and egress L3/L4 enforcement
 - [ ] Allow/deny tests; policy survives agent restart
 
 File: [phase-08-network-policy.md](./phase-08-network-policy.md)

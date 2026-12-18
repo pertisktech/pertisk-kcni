@@ -90,6 +90,62 @@ pub struct CtVal {
 
 pub const CT_FLAG_HAIRPIN: u16 = 1;
 
+/// Local Pod policy enforcement flags. Keyed by Pod IPv4 bits.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PolicyEp {
+    pub flags: u32,
+}
+
+/// Exact-peer allow entry. `owner` is the local Pod IP. Port 0 and proto 0 are wildcards.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PolicyAllowKey {
+    pub owner: u32,
+    pub peer: u32,
+    pub port: u16,
+    pub proto: u8,
+    pub pad: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PolicyAllowVal {
+    pub rule_id: u32,
+}
+
+/// LPM data: owner IPv4 then peer IPv4, both big-endian for prefix match.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PolicyLpmData {
+    pub owner: u32,
+    pub addr: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PolicyCidrVal {
+    pub rule_id: u32,
+    pub action: u8,
+    pub pad: [u8; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PolicyPortKey {
+    pub rule_id: u32,
+    pub port: u16,
+    pub proto: u8,
+    pub pad: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PolicyCtVal {
+    pub allowed: u8,
+    pub pad: [u8; 7],
+}
+
 /// Convert a host-order IPv4 value into the big-endian key bytes LPM tries expect.
 pub const fn ipv4_lpm_data(addr: u32) -> u32 {
     addr.to_be()
@@ -136,5 +192,12 @@ mod tests {
         assert_eq!(size_of::<BackendVal>(), 8);
         assert_eq!(size_of::<CtKey>(), 16);
         assert_eq!(size_of::<CtVal>(), 16);
+        assert_eq!(size_of::<PolicyEp>(), 4);
+        assert_eq!(size_of::<PolicyAllowKey>(), 12);
+        assert_eq!(size_of::<PolicyAllowVal>(), 4);
+        assert_eq!(size_of::<PolicyLpmData>(), 8);
+        assert_eq!(size_of::<PolicyCidrVal>(), 8);
+        assert_eq!(size_of::<PolicyPortKey>(), 8);
+        assert_eq!(size_of::<PolicyCtVal>(), 8);
     }
 }

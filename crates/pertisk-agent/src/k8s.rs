@@ -133,12 +133,79 @@ pub fn spawn_watches(client: Client, node_name: String, state: SharedState) {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     });
-    let svc_client = client;
-    let svc_state = state;
+    let svc_client = client.clone();
+    let svc_state = state.clone();
     tokio::spawn(async move {
         loop {
             if let Err(err) = watch_services(svc_client.clone(), svc_state.clone()).await {
                 warn!(error = %err, "service watch ended");
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+    tokio::spawn(async move {
+        loop {
+            if let Err(err) = watch_policy(client.clone(), state.clone()).await {
+                warn!(error = %err, "policy watch ended");
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+}
+
+async fn watch_policy(client: Client, state: SharedState) -> Result<()> {
+    crate::policy::sync_policy(&client, &state).await?;
+    let pods = client.get("/api/v1/pods").await?;
+    let namespaces = client.get("/api/v1/namespaces").await?;
+    let policies = client
+        .get("/apis/networking.k8s.io/v1/networkpolicies")
+        .await?;
+    let pod_rv = resource_version(&pods);
+    let ns_rv = resource_version(&namespaces);
+    let pol_rv = resource_version(&policies);
+    let client_b = client.clone();
+    let state_b = state.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            if let Err(err) = crate::policy::sync_policy(&client_b, &state_b).await {
+                warn!(error = %err, "policy resync failed");
+            }
+        }
+    });
+    spawn_policy_watch(
+        client.clone(),
+        state.clone(),
+        format!("/api/v1/pods?watch=true&resourceVersion={pod_rv}"),
+    );
+    spawn_policy_watch(
+        client.clone(),
+        state.clone(),
+        format!("/api/v1/namespaces?watch=true&resourceVersion={ns_rv}"),
+    );
+    watch_loop(
+        &client,
+        &format!("/apis/networking.k8s.io/v1/networkpolicies?watch=true&resourceVersion={pol_rv}"),
+        |_| {
+            let client = client.clone();
+            let state = state.clone();
+            async move { crate::policy::sync_policy(&client, &state).await }
+        },
+    )
+    .await
+}
+
+fn spawn_policy_watch(client: Client, state: SharedState, path: String) {
+    tokio::spawn(async move {
+        loop {
+            if let Err(err) = watch_loop(&client, &path, |_| {
+                let client = client.clone();
+                let state = state.clone();
+                async move { crate::policy::sync_policy(&client, &state).await }
+            })
+            .await
+            {
+                warn!(error = %err, path = %path, "policy watch ended");
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
@@ -161,6 +228,9 @@ async fn watch_services(client: Client, state: SharedState) -> Result<()> {
             if let Err(err) = crate::services::sync_services(&client_b, &state_b).await {
                 warn!(error = %err, "service resync failed");
             }
+            if let Err(err) = crate::policy::sync_policy(&client_b, &state_b).await {
+                warn!(error = %err, "policy resync after services failed");
+            }
         }
     });
     let client_slice = client.clone();
@@ -173,7 +243,10 @@ async fn watch_services(client: Client, state: SharedState) -> Result<()> {
                 |_| {
                     let client = client_slice.clone();
                     let state = state_slice.clone();
-                    async move { crate::services::sync_services(&client, &state).await }
+                    async move {
+                        crate::services::sync_services(&client, &state).await?;
+                        crate::policy::sync_policy(&client, &state).await
+                    }
                 },
             )
             .await
@@ -189,7 +262,10 @@ async fn watch_services(client: Client, state: SharedState) -> Result<()> {
         |_| {
             let client = client.clone();
             let state = state.clone();
-            async move { crate::services::sync_services(&client, &state).await }
+            async move {
+                crate::services::sync_services(&client, &state).await?;
+                crate::policy::sync_policy(&client, &state).await
+            }
         },
     )
     .await

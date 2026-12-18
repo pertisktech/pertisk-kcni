@@ -7,27 +7,27 @@ Enforce standard Kubernetes NetworkPolicy at L3/L4. This is the last MVP phase.
 
 ## Model
 
-- [ ] Implement Kubernetes NetworkPolicy semantics: no policy means allow; selected Pods default-deny that direction
-- [ ] Ingress rules: from namespaceSelector, podSelector, ipBlock, ports
-- [ ] Egress rules: to selectors, ipBlock, ports
-- [ ] Empty podSelector selects all Pods in the namespace
-- [ ] Named ports resolve from the Pod spec
+- [x] Implement Kubernetes NetworkPolicy semantics: no policy means allow; selected Pods default-deny that direction
+- [x] Ingress rules: from namespaceSelector, podSelector, ipBlock, ports
+- [x] Egress rules: to selectors, ipBlock, ports
+- [x] Empty podSelector selects all Pods in the namespace
+- [x] Named ports resolve from the Pod spec
 - [ ] Optional later: cluster-wide default deny flag; do not change default Kubernetes behavior in MVP
 
 ## Identity and compile
 
-- [ ] Assign identity from namespace + labels (or compile IP-based rules first, then identity)
-- [ ] Watch NetworkPolicy, Namespace, and Pod labels
-- [ ] Compile policies into eBPF maps; document key layout
-- [ ] Update maps so a partial compile cannot grant extra access; prefer double-buffer or atomic replace
-- [ ] On policy delete, restore allow for Pods that are no longer selected
+- [x] Assign identity from namespace + labels (or compile IP-based rules first, then identity)
+- [x] Watch NetworkPolicy, Namespace, and Pod labels
+- [x] Compile policies into eBPF maps; document key layout
+- [x] Update maps so a partial compile cannot grant extra access; prefer double-buffer or atomic replace
+- [x] On policy delete, restore allow for Pods that are no longer selected
 
 ## Datapath
 
-- [ ] Enforce on the receiving Pod for ingress and the sending Pod for egress (document hook points)
-- [ ] Allow established/related return traffic via conntrack or equivalent
-- [ ] Drop counter includes policy deny reason
-- [ ] DNS egress: if egress default-deny is on, tests must allow kube-dns unless the test intends to block it
+- [x] Enforce on the receiving Pod for ingress and the sending Pod for egress (document hook points)
+- [x] Allow established/related return traffic via conntrack or equivalent
+- [x] Drop counter includes policy deny reason
+- [x] DNS egress: if egress default-deny is on, tests must allow kube-dns unless the test intends to block it
 
 ## Tests
 
@@ -43,4 +43,20 @@ Enforce standard Kubernetes NetworkPolicy at L3/L4. This is the last MVP phase.
 
 - [ ] Ingress and egress policy tests pass on kind
 - [ ] MVP matrix from [summary.md](./summary.md) is green
-- [ ] Known gaps (SCTP, named-port edge cases, IPv6 `ipBlock` until Phase 13) are listed
+- [x] Known gaps (SCTP, named-port edge cases, IPv6 `ipBlock` until Phase 13) are listed
+
+## Map keys (ABI v5)
+
+- `POLICY_EP`: local Pod IPv4 → ingress/egress enforce flags
+- `POLICY_IN` / `POLICY_EG`: `{owner, peer, port, proto}` allow; port 0 and proto 0 are wildcards
+- `POLICY_CIDR_IN` / `POLICY_CIDR_EG`: LPM `{owner, addr}` with prefix `32 + CIDR length`
+- `POLICY_PORT`: `{rule_id, port, proto}` for CIDR rules that restrict ports
+- `POLICY_CT`: 5-tuple of allowed flows and their replies
+
+## Known gaps
+
+- SCTP is not enforced
+- Named ports that do not exist on the destination Pod match nothing
+- IPv6 `ipBlock` waits for Phase 13
+- Identity-based keys are deferred; MVP compiles IP rules
+- Cluster-wide default deny is not enabled

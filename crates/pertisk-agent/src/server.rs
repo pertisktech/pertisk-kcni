@@ -23,6 +23,7 @@ pub struct AgentState {
     pub ipam: Ipam,
     pub dataplane: Option<Dataplane>,
     pub peers: Vec<Peer>,
+    pub k8s: Option<k8s::Client>,
 }
 
 pub async fn serve(cfg: Config) -> Result<()> {
@@ -88,6 +89,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
         ipam,
         dataplane,
         peers,
+        k8s: k8s_client.clone(),
     };
     program_peers(&mut state)?;
     reconcile(&mut state).await?;
@@ -97,6 +99,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
         let pods = client.list_pods_on_node(&cfg.node_name).await?;
         cleanup_missing_pods(&state, &pods).await?;
         crate::services::sync_services(&client, &state).await?;
+        crate::policy::sync_policy(&client, &state).await?;
         k8s::spawn_watches(client, cfg.node_name.clone(), Arc::clone(&state));
     }
 
@@ -405,6 +408,11 @@ async fn add(
             }
         }
     }
+    let client = guard.k8s.clone();
+    drop(guard);
+    if let Some(client) = client {
+        crate::policy::sync_policy(&client, state).await?;
+    }
     let mut resp = Response::ok();
     resp.ip = Some(ip);
     resp.prefix = Some(prefix);
@@ -435,6 +443,11 @@ async fn del(
     }
     net::teardown_veth(&host_veth).await?;
     let _ = guard.ipam.release(container_id, ifname)?;
+    let client = guard.k8s.clone();
+    drop(guard);
+    if let Some(client) = client {
+        let _ = crate::policy::sync_policy(&client, state).await;
+    }
     Ok(Response::ok())
 }
 

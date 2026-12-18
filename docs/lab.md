@@ -11,11 +11,15 @@ MVP matrix from the phase plan.
 | Cross-node Pod ping/TCP | 5, then 6 | pass (`scripts/lab-kind-overlay.sh`, `scripts/lab-kind-helm.sh`) |
 | kind nodes Ready, CoreDNS Ready | 6 | pass (`scripts/lab-kind-helm.sh`) |
 | Agent restart, existing Pods still ping | 4, 6 | pass (`scripts/lab-kind-helm.sh` helm upgrade) |
-| ClusterIP + DNS with kube-proxy off | 7 | pending |
+| ClusterIP + DNS with kube-proxy off | 7 | pass (`scripts/lab-kind-helm.sh`) |
+| Hairpin, Service scale/delete, maps after agent restart | 7 | pass (`scripts/lab-kind-helm.sh`) |
 | NetworkPolicy allow/deny | 8 | pending |
+| NetworkPolicy survives agent restart; delete restores traffic | 8 | pending |
 | DEL leaves no veth/IP/map leak | 2, 6, 10 | pass (`scripts/lab-kind-helm.sh` ping Pod delete) |
 
-Pinned maps live under `/sys/fs/bpf/pertisk` (`ABI`, `ENDPOINTS`, `NODECFG`, `ROUTES`, counters). Links live under `links/`, programs under `progs/`. Equivalent inspection: `bpftool map show pinned /sys/fs/bpf/pertisk/ENDPOINTS` and `pertiskctl endpoints`. Overlay peers: `pertiskctl peer add <cidr> <underlay>`.
+Pinned maps live under `/sys/fs/bpf/pertisk` (`ABI`, `ENDPOINTS`, `NODECFG`, `ROUTES`, `SERVICES`, `BACKENDS`, `CT_FWD`, `CT_REV`, `POLICY_EP`, `POLICY_IN`, `POLICY_EG`, `POLICY_CIDR_IN`, `POLICY_CIDR_EG`, `POLICY_PORT`, `POLICY_CT`, counters). Links live under `links/`, programs under `progs/`. Equivalent inspection: `bpftool map show pinned /sys/fs/bpf/pertisk/ENDPOINTS` and `pertiskctl endpoints`. Overlay peers: `pertiskctl peer add <cidr> <underlay>`.
+
+kind is created with `kubeProxyMode: none`. The Helm lab points the agent at the control-plane InternalIP on port 6443.
 
 The endpoint map holds 16384 entries. ADD fails if the map is full.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 6–7 lab: two-node kind, Helm install, overlay ping, ClusterIP/DNS with kube-proxy off.
+# Phase 6–8 lab: two-node kind, Helm install, overlay ping, ClusterIP/DNS, NetworkPolicy.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,6 +26,35 @@ contains() {
       exit 1
       ;;
   esac
+}
+
+wait_ok() {
+  local desc="$1"
+  shift
+  local i
+  for i in $(seq 1 20); do
+    if "$@" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "timed out waiting for success: $desc" >&2
+  "$@" >&2 || true
+  exit 1
+}
+
+wait_fail() {
+  local desc="$1"
+  shift
+  local i
+  for i in $(seq 1 20); do
+    if ! "$@" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "timed out waiting for failure: $desc" >&2
+  exit 1
 }
 
 if [[ "$SKIP_BUILD" != "1" ]]; then
@@ -145,11 +174,13 @@ spec:
     spec:
       affinity:
         podAntiAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - labelSelector:
-                matchLabels:
-                  app: hello
-              topologyKey: kubernetes.io/hostname
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: hello
+                topologyKey: kubernetes.io/hostname
       containers:
         - name: hello
           image: busybox:1.36
@@ -226,4 +257,252 @@ if kx exec client -- wget -q -O - -T 2 "http://${HELLO_IP}"; then
   exit 1
 fi
 
+echo "== NetworkPolicy allow/deny =="
+k delete ns np-src np-dst --ignore-not-found --wait=true
+k apply -f - <<EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: np-dst
+  labels:
+    team: dst
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: np-src
+  labels:
+    team: src
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+  namespace: np-dst
+  labels:
+    app: web
+spec:
+  nodeName: $CP
+  containers:
+    - name: web
+      image: busybox:1.36
+      command: ["sh", "-c", "echo policy-web >/tmp/index.html; httpd -f -p 80 -h /tmp"]
+      ports:
+        - name: http
+          containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: np-dst
+spec:
+  selector:
+    app: web
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: frontend
+  namespace: np-dst
+  labels:
+    role: frontend
+spec:
+  nodeName: $WORKER
+  containers:
+    - name: frontend
+      image: busybox:1.36
+      command: ["sleep", "3600"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: stranger
+  namespace: np-src
+  labels:
+    role: stranger
+spec:
+  nodeName: $WORKER
+  containers:
+    - name: stranger
+      image: busybox:1.36
+      command: ["sleep", "3600"]
+EOF
+kx -n np-dst wait --for=condition=Ready pod/web --timeout=180s
+kx -n np-dst wait --for=condition=Ready pod/frontend --timeout=180s
+kx -n np-src wait --for=condition=Ready pod/stranger --timeout=180s
+WEB_IP="$(kx -n np-dst get pod web -o jsonpath='{.status.podIP}')"
+FRONTEND_IP="$(kx -n np-dst get pod frontend -o jsonpath='{.status.podIP}')"
+STRANGER_IP="$(kx -n np-src get pod stranger -o jsonpath='{.status.podIP}')"
+WEB_SVC="$(kx -n np-dst get svc web -o jsonpath='{.spec.clusterIP}')"
+HELLO_POD_IP="$(kx get pod -l app=hello -o jsonpath='{.items[0].status.podIP}')"
+
+echo "default allow: frontend $FRONTEND_IP and stranger $STRANGER_IP -> web $WEB_IP"
+kx -n np-dst exec frontend -- ping -c 2 -W 2 "$WEB_IP"
+kx -n np-src exec stranger -- ping -c 2 -W 2 "$WEB_IP"
+kx exec client -- ping -c 2 -W 2 "$HELLO_POD_IP"
+
+k apply -f - <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-ingress
+  namespace: np-dst
+spec:
+  podSelector:
+    matchLabels:
+      app: web
+  policyTypes: ["Ingress"]
+EOF
+wait_fail "ingress default deny from stranger" kx -n np-src exec stranger -- ping -c 1 -W 1 "$WEB_IP"
+wait_fail "ingress default deny from frontend" kx -n np-dst exec frontend -- ping -c 1 -W 1 "$WEB_IP"
+kx exec client -- ping -c 2 -W 2 "$HELLO_POD_IP"
+
+k apply -f - <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-ingress
+  namespace: np-dst
+spec:
+  podSelector:
+    matchLabels:
+      app: web
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              role: frontend
+EOF
+wait_ok "allow labeled frontend" kx -n np-dst exec frontend -- ping -c 1 -W 2 "$WEB_IP"
+wait_fail "stranger still denied" kx -n np-src exec stranger -- ping -c 1 -W 1 "$WEB_IP"
+
+k apply -f - <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-ingress
+  namespace: np-dst
+spec:
+  podSelector:
+    matchLabels:
+      app: web
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              role: frontend
+      ports:
+        - protocol: TCP
+          port: 80
+EOF
+wait_ok "TCP 80 allowed" kx -n np-dst exec frontend -- wget -q -O - -T 2 "http://${WEB_IP}"
+wait_fail "ICMP denied by TCP-only rule" kx -n np-dst exec frontend -- ping -c 1 -W 1 "$WEB_IP"
+
+k apply -f - <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-ingress
+  namespace: np-dst
+spec:
+  podSelector:
+    matchLabels:
+      app: web
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: ${FRONTEND_IP}/32
+EOF
+wait_ok "ipBlock allow frontend" kx -n np-dst exec frontend -- ping -c 1 -W 2 "$WEB_IP"
+wait_fail "ipBlock denies stranger" kx -n np-src exec stranger -- ping -c 1 -W 1 "$WEB_IP"
+
+k apply -f - <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-ingress
+  namespace: np-dst
+spec:
+  podSelector:
+    matchLabels:
+      app: web
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.244.0.0/16
+            except:
+              - ${FRONTEND_IP}/32
+EOF
+wait_fail "ipBlock except frontend" kx -n np-dst exec frontend -- ping -c 1 -W 1 "$WEB_IP"
+wait_ok "ipBlock except still allows stranger" kx -n np-src exec stranger -- ping -c 1 -W 2 "$WEB_IP"
+
+k apply -f - <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-egress
+  namespace: np-dst
+spec:
+  podSelector:
+    matchLabels:
+      role: frontend
+  policyTypes: ["Egress"]
+EOF
+wait_fail "egress default deny to web" kx -n np-dst exec frontend -- wget -q -O - -T 2 "http://${WEB_IP}"
+wait_fail "egress default deny DNS" kx -n np-dst exec frontend -- nslookup kubernetes.default.svc.cluster.local
+
+k apply -f - <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-egress
+  namespace: np-dst
+spec:
+  podSelector:
+    matchLabels:
+      role: frontend
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: web
+      ports:
+        - protocol: TCP
+          port: 80
+EOF
+wait_ok "egress DNS allowed" kx -n np-dst exec frontend -- nslookup kubernetes.default.svc.cluster.local
+wait_ok "egress to web Pod allowed" kx -n np-dst exec frontend -- wget -q -O - -T 2 "http://${WEB_IP}"
+wait_ok "egress to web Service allowed" kx -n np-dst exec frontend -- wget -q -O - -T 2 "http://${WEB_SVC}"
+wait_fail "egress to stranger still denied" kx -n np-dst exec frontend -- ping -c 1 -W 1 "$STRANGER_IP"
+
+echo "== agent restart keeps NetworkPolicy =="
+kx -n kube-system delete pod -l app.kubernetes.io/name=pertisk-kcni --wait=true
+kx -n kube-system rollout status daemonset/pertisk-kcni --timeout=180s
+wait_fail "deny survives restart" kx -n np-src exec stranger -- ping -c 1 -W 1 "$WEB_IP"
+wait_ok "allow survives restart" kx -n np-dst exec frontend -- wget -q -O - -T 2 "http://${WEB_IP}"
+
+echo "== delete policy restores traffic =="
+kx -n np-dst delete networkpolicy web-ingress frontend-egress --wait=true
+wait_ok "ingress restored" kx -n np-src exec stranger -- ping -c 1 -W 2 "$WEB_IP"
+wait_ok "egress restored" kx -n np-dst exec frontend -- ping -c 1 -W 2 "$STRANGER_IP"
+
+k delete ns np-src np-dst --wait=true
 echo "lab-kind-helm: ok"

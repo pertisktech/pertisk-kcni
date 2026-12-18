@@ -14,8 +14,10 @@ use aya_ebpf::{
 };
 use pertisk_common::{
     ipv4_bits, ipv4_in_prefix, ipv4_lpm_data, BackendKey, BackendVal, CtKey, CtVal, EndpointV4,
-    NodeCfg, RemoteNode, ServiceKey, ServiceVal, CT_FLAG_HAIRPIN, DROP_PARSE, DROP_REDIRECT,
+    NodeCfg, PolicyAllowKey, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData, PolicyPortKey,
+    RemoteNode, ServiceKey, ServiceVal, CT_FLAG_HAIRPIN, DROP_PARSE, DROP_POLICY, DROP_REDIRECT,
     DROP_SERVICE, DROP_TUNNEL, DROP_UNKNOWN_LOCAL, MAP_ABI_VERSION, MAX_BACKENDS,
+    POLICY_CIDR_ALLOW, POLICY_FLAG_EGRESS, POLICY_FLAG_INGRESS,
 };
 
 const ETH_HDR_LEN: usize = 14;
@@ -61,6 +63,27 @@ static CT_FWD: LruHashMap<CtKey, CtVal> = LruHashMap::pinned(65536, 0);
 
 #[map]
 static CT_REV: LruHashMap<CtKey, CtVal> = LruHashMap::pinned(65536, 0);
+
+#[map]
+static POLICY_EP: HashMap<u32, PolicyEp> = HashMap::pinned(16384, 0);
+
+#[map]
+static POLICY_IN: HashMap<PolicyAllowKey, u32> = HashMap::pinned(65536, 0);
+
+#[map]
+static POLICY_EG: HashMap<PolicyAllowKey, u32> = HashMap::pinned(65536, 0);
+
+#[map]
+static POLICY_CIDR_IN: LpmTrie<PolicyLpmData, PolicyCidrVal> = LpmTrie::pinned(4096, 0);
+
+#[map]
+static POLICY_CIDR_EG: LpmTrie<PolicyLpmData, PolicyCidrVal> = LpmTrie::pinned(4096, 0);
+
+#[map]
+static POLICY_PORT: HashMap<PolicyPortKey, u8> = HashMap::pinned(8192, 0);
+
+#[map]
+static POLICY_CT: LruHashMap<CtKey, PolicyCtVal> = LruHashMap::pinned(65536, 0);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -133,7 +156,9 @@ fn try_from_container(ctx: &TcContext) -> Result<i32, u32> {
         }
         ETH_P_IP => {
             reverse_nat(ctx)?;
+            policy_egress(ctx)?;
             service_nat(ctx)?;
+            policy_ingress(ctx)?;
             forward_ipv4(ctx, true)
         }
         _ => {
@@ -148,6 +173,7 @@ fn try_to_container(ctx: &TcContext) -> Result<i32, u32> {
     if eth_proto == ETH_P_IP {
         let _ = load::<[u8; IPV4_HDR_LEN]>(ctx, ETH_HDR_LEN)?;
         reverse_nat(ctx)?;
+        policy_ingress(ctx)?;
     }
     bump_pass();
     Ok(TC_ACT_OK)
@@ -158,6 +184,7 @@ fn try_from_overlay(ctx: &TcContext) -> Result<i32, u32> {
     match eth_proto {
         ETH_P_IP => {
             reverse_nat(ctx)?;
+            policy_ingress(ctx)?;
             forward_ipv4(ctx, false)
         }
         _ => {
@@ -361,7 +388,11 @@ fn insert_service_ct(scratch: *mut Scratch) {
         (*scratch).ct_val.flags = (*scratch).flags;
         (*scratch).ct_val.pad = 0;
     }
-    let _ = CT_FWD.insert(unsafe { &(*scratch).ct_key }, unsafe { &(*scratch).ct_val }, 0);
+    let _ = CT_FWD.insert(
+        unsafe { &(*scratch).ct_key },
+        unsafe { &(*scratch).ct_val },
+        0,
+    );
     unsafe {
         let rev_dst = if (*scratch).flags & CT_FLAG_HAIRPIN != 0 {
             NODECFG.get(0).map(|c| c.gateway).unwrap_or((*scratch).src)
@@ -381,7 +412,11 @@ fn insert_service_ct(scratch: *mut Scratch) {
         (*scratch).ct_val.flags = (*scratch).flags;
         (*scratch).ct_val.pad = 0;
     }
-    let _ = CT_REV.insert(unsafe { &(*scratch).ct_key }, unsafe { &(*scratch).ct_val }, 0);
+    let _ = CT_REV.insert(
+        unsafe { &(*scratch).ct_key },
+        unsafe { &(*scratch).ct_val },
+        0,
+    );
 }
 
 #[inline(never)]
@@ -608,6 +643,149 @@ fn encap_remote(ctx: &TcContext, underlay: u32) -> Result<i32, u32> {
 #[inline(always)]
 fn load<T>(ctx: &TcContext, offset: usize) -> Result<T, u32> {
     ctx.load(offset).map_err(|_| DROP_PARSE)
+}
+
+#[inline(never)]
+fn policy_egress(ctx: &TcContext) -> Result<(), u32> {
+    enforce_policy(ctx, false)
+}
+
+#[inline(never)]
+fn policy_ingress(ctx: &TcContext) -> Result<(), u32> {
+    enforce_policy(ctx, true)
+}
+
+#[inline(never)]
+fn enforce_policy(ctx: &TcContext, ingress: bool) -> Result<(), u32> {
+    let scratch = scratch()?;
+    parse_tuple(ctx, scratch)?;
+    let src = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_SRC_OFF)?);
+    let dst = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_DST_OFF)?);
+    let owner = if ingress { dst } else { src };
+    let peer = if ingress { src } else { dst };
+    let flags = match unsafe { POLICY_EP.get(&owner) } {
+        Some(ep) => ep.flags,
+        None => return Ok(()),
+    };
+    let needed = if ingress {
+        POLICY_FLAG_INGRESS
+    } else {
+        POLICY_FLAG_EGRESS
+    };
+    if flags & needed == 0 {
+        return Ok(());
+    }
+    unsafe {
+        (*scratch).src = src;
+        (*scratch).dst = dst;
+    }
+    fill_ct_key(scratch);
+    if unsafe { POLICY_CT.get(&(*scratch).ct_key) }.is_some() {
+        return Ok(());
+    }
+    let proto = load::<u8>(ctx, ETH_HDR_LEN + 9)?;
+    let port = if unsafe { (*scratch).pad } == 0 {
+        0
+    } else {
+        unsafe { (*scratch).dport }
+    };
+    if policy_match(ingress, owner, peer, port, proto) {
+        remember_policy(scratch);
+        return Ok(());
+    }
+    Err(DROP_POLICY)
+}
+
+#[inline(never)]
+fn policy_match(ingress: bool, owner: u32, peer: u32, port: u16, proto: u8) -> bool {
+    if allow_exact(ingress, owner, peer, 0, 0)
+        || allow_exact(ingress, owner, peer, 0, proto)
+        || allow_exact(ingress, owner, peer, port, proto)
+        || allow_exact(ingress, owner, peer, port, 0)
+    {
+        return true;
+    }
+    let data = PolicyLpmData {
+        owner: ipv4_lpm_data(owner),
+        addr: ipv4_lpm_data(peer),
+    };
+    let key = Key::new(64, data);
+    let found = if ingress {
+        POLICY_CIDR_IN.get(&key)
+    } else {
+        POLICY_CIDR_EG.get(&key)
+    };
+    let Some(val) = found else {
+        return false;
+    };
+    if val.action != POLICY_CIDR_ALLOW {
+        return false;
+    }
+    if val.rule_id == 0 {
+        return true;
+    }
+    port_rule_allows(val.rule_id, port, proto)
+}
+
+#[inline(never)]
+fn allow_exact(ingress: bool, owner: u32, peer: u32, port: u16, proto: u8) -> bool {
+    let key = PolicyAllowKey {
+        owner,
+        peer,
+        port,
+        proto,
+        pad: 0,
+    };
+    if ingress {
+        unsafe { POLICY_IN.get(&key) }.is_some()
+    } else {
+        unsafe { POLICY_EG.get(&key) }.is_some()
+    }
+}
+
+#[inline(never)]
+fn port_rule_allows(rule_id: u32, port: u16, proto: u8) -> bool {
+    port_rule_hit(rule_id, 0, proto)
+        || port_rule_hit(rule_id, port, proto)
+        || port_rule_hit(rule_id, port, 0)
+}
+
+#[inline(never)]
+fn port_rule_hit(rule_id: u32, port: u16, proto: u8) -> bool {
+    let key = PolicyPortKey {
+        rule_id,
+        port,
+        proto,
+        pad: 0,
+    };
+    unsafe { POLICY_PORT.get(&key) }.is_some()
+}
+
+#[inline(never)]
+fn remember_policy(scratch: *mut Scratch) {
+    unsafe {
+        (*scratch).ct_val.xlate_ip = 0;
+        (*scratch).ct_val.client_ip = 0;
+        (*scratch).ct_val.xlate_port = 0;
+        (*scratch).ct_val.client_port = 0;
+        (*scratch).ct_val.flags = 0;
+        (*scratch).ct_val.pad = 0;
+    }
+    let allowed = PolicyCtVal {
+        allowed: 1,
+        pad: [0; 7],
+    };
+    fill_ct_key(scratch);
+    let _ = POLICY_CT.insert(unsafe { &(*scratch).ct_key }, &allowed, 0);
+    unsafe {
+        (*scratch).ct_key.src = (*scratch).dst;
+        (*scratch).ct_key.dst = (*scratch).src;
+        (*scratch).ct_key.sport = (*scratch).dport;
+        (*scratch).ct_key.dport = (*scratch).sport;
+        (*scratch).ct_key.proto = (*scratch).proto;
+        (*scratch).ct_key.pad = 0;
+    }
+    let _ = POLICY_CT.insert(unsafe { &(*scratch).ct_key }, &allowed, 0);
 }
 
 fn bump_pass() {

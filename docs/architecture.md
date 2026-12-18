@@ -41,7 +41,7 @@ Host veth name: `ptk` plus the first 12 hex chars of `SHA-256(containerID + ":" 
 - CNI spec: 1.0 for MVP. CHECK is implemented. STATUS/GC are Phase 10.
 - `pertisk-cni` talks to the agent over the Unix socket. The agent owns netlink, IPAM, and later eBPF.
 - The Helm conflist chains `pertisk-cni` and `loopback`. The node image must already provide `loopback`. The plugin itself does not invoke other CNI binaries.
-- Cluster install is Helm. The agent DaemonSet uses hostNetwork so it can start before Pods are Ready. kube-proxy stays enabled until Phase 7.
+- Cluster install is Helm. The agent DaemonSet uses hostNetwork so it can start before Pods are Ready. From Phase 7, kube-proxy is off and the agent talks to `k8sServiceHost`:`k8sServicePort`.
 
 ## Addressing (MVP)
 
@@ -54,7 +54,7 @@ Host veth name: `ptk` plus the first 12 hex chars of `SHA-256(containerID + ":" 
 
 ## Identity
 
-MVP forwarding keys endpoints by IPv4. Label identity is added in Phase 8 using a stable hash of namespace plus sorted security labels. Map ABI keeps IPv6 endpoint maps as a separate Phase 13 addition.
+MVP forwarding keys endpoints by IPv4. Phase 8 compiles Kubernetes NetworkPolicy to IP and port map keys. A later identity hash of namespace plus labels can replace those keys without changing the hook points. Map ABI keeps IPv6 endpoint maps as a separate Phase 13 addition.
 
 ## Packet paths
 
@@ -64,9 +64,13 @@ Overlay egress (Phase 5): Pod → host veth TC → remote CIDR LPM → `bpf_skb_
 
 Overlay ingress (Phase 5): kernel Geneve decap on `pertisk0` → `from_overlay` → local endpoint redirect.
 
-ClusterIP (Phase 7): Pod → service map DNAT → backend Pod; conntrack reverses the reply.
+ClusterIP (Phase 7): Pod → host veth TC DNAT from the service/backend maps → backend Pod. `CT_FWD` keeps the backend stable for a connection. The reply path looks up `CT_REV` and SNATs the source back to the ClusterIP. Hairpin (a backend Pod using its own Service) also SNATs to the node gateway. Headless Services are skipped. Node-local backend preference is omitted.
 
-Forwarding is eBPF-only: same-node redirect, overlay encap for remote CIDRs, drop for unknown local dests. Destinations outside cluster Pod CIDRs still pass to the stack. Remote peers are programmed from Node watches in Kubernetes mode, or with `pertiskctl peer add` in the lab, and stored in `peers.json`. The agent also installs a kernel route for each remote Pod CIDR via the peer InternalIP so host and kube-proxy traffic can reach remote Pods. ADD fails if the endpoint map (16384 entries) is full. If the remote agent is down, pinned overlay programs keep forwarding. Removing a peer makes that CIDR fail closed.
+NetworkPolicy (Phase 8): after reverse NAT, `from_container` enforces egress for the sending Pod. Ingress is enforced on `from_container` after Service DNAT, on `from_overlay` before local redirect, and on `to_container` for host-to-Pod traffic. `bpf_redirect_peer` skips the destination host veth, so ingress cannot rely on `to_container` alone. A Pod with no matching policy stays allowed. A selected Pod defaults to deny in that direction. Allows are exact Pod IP keys plus LPM entries for `ipBlock` after `except` subtraction. Named ports resolve from the destination Pod spec. Egress to a ClusterIP is allowed when a rule allows a backend Pod of that Service, using the Service port. Established replies match `POLICY_CT`. Map replace is fail-closed: enforce selected Pods, insert new allows, then delete stale allows and unselect. Map ABI is v5 (`SERVICES`, `BACKENDS`, `CT_FWD`, `CT_REV`, policy maps).
+
+Pods reach kube-apiserver through the `kubernetes` ClusterIP. The agent cannot use that ClusterIP at startup, so Helm sets `KUBERNETES_SERVICE_HOST`/`PORT` to a real API endpoint when kube-proxy replacement is on.
+
+Forwarding is eBPF-only: same-node redirect, overlay encap for remote CIDRs, drop for unknown local dests. Destinations outside cluster Pod CIDRs still pass to the stack. Remote peers are programmed from Node watches in Kubernetes mode, or with `pertiskctl peer add` in the lab, and stored in `peers.json`. The agent also installs a kernel route for each remote Pod CIDR via the peer InternalIP so host traffic can reach remote Pods. ADD fails if the endpoint map (16384 entries) is full. If the remote agent is down, pinned overlay programs keep forwarding. Removing a peer makes that CIDR fail closed.
 
 ## Failure behavior
 

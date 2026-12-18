@@ -1,3 +1,4 @@
+use std::collections::HashMap as StdHashMap;
 use std::ffi::CString;
 use std::fs;
 use std::net::Ipv4Addr;
@@ -10,10 +11,13 @@ use aya::programs::links::FdLink;
 use aya::programs::{tc, SchedClassifier, TcAttachType};
 use aya::{Ebpf, EbpfLoader};
 use pertisk_common::{
-    ipv4_lpm_data, BackendKey, BackendVal, Config, EndpointV4, NodeCfg, RemoteNode, ServiceKey,
-    ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX, GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION, MAP_BACKENDS,
-    MAP_DROP_COUNT, MAP_ENDPOINTS, MAP_NODECFG, MAP_PASS_COUNT, MAP_ROUTES, MAP_SERVICES,
-    MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER, PROG_FROM_OVERLAY, PROG_TO_CONTAINER,
+    ipv4_lpm_data, BackendKey, BackendVal, Config, CtKey, EndpointV4, NodeCfg, PolicyAllowKey,
+    PolicyAllowVal, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData, PolicyPortKey, RemoteNode,
+    ServiceKey, ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX, GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION,
+    MAP_BACKENDS, MAP_DROP_COUNT, MAP_ENDPOINTS, MAP_NODECFG, MAP_PASS_COUNT, MAP_POLICY_CIDR_EG,
+    MAP_POLICY_CIDR_IN, MAP_POLICY_CT, MAP_POLICY_EG, MAP_POLICY_EP, MAP_POLICY_IN,
+    MAP_POLICY_PORT, MAP_ROUTES, MAP_SERVICES, MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER,
+    PROG_FROM_OVERLAY, PROG_TO_CONTAINER,
 };
 
 use crate::peers::{self, Peer};
@@ -56,6 +60,56 @@ unsafe impl aya::Pod for BackendKeyVal {}
 #[derive(Clone, Copy)]
 struct BackendValWrap(BackendVal);
 unsafe impl aya::Pod for BackendValWrap {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct PolicyEpVal(PolicyEp);
+unsafe impl aya::Pod for PolicyEpVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct PolicyAllowKeyVal(PolicyAllowKey);
+unsafe impl aya::Pod for PolicyAllowKeyVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct PolicyAllowValWrap(PolicyAllowVal);
+unsafe impl aya::Pod for PolicyAllowValWrap {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct PolicyLpmVal(PolicyLpmData);
+unsafe impl aya::Pod for PolicyLpmVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct PolicyCidrValWrap(PolicyCidrVal);
+unsafe impl aya::Pod for PolicyCidrValWrap {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct PolicyPortKeyVal(PolicyPortKey);
+unsafe impl aya::Pod for PolicyPortKeyVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct CtKeyVal(CtKey);
+unsafe impl aya::Pod for CtKeyVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct PolicyCtValWrap(PolicyCtVal);
+unsafe impl aya::Pod for PolicyCtValWrap {}
+
+#[derive(Clone, Debug, Default)]
+pub struct PolicyProgram {
+    pub endpoints: StdHashMap<u32, PolicyEp>,
+    pub ingress_allows: StdHashMap<PolicyAllowKey, PolicyAllowVal>,
+    pub egress_allows: StdHashMap<PolicyAllowKey, PolicyAllowVal>,
+    pub ingress_cidrs: StdHashMap<(PolicyLpmData, u32), PolicyCidrVal>,
+    pub egress_cidrs: StdHashMap<(PolicyLpmData, u32), PolicyCidrVal>,
+    pub ports: StdHashMap<PolicyPortKey, u8>,
+}
 
 #[derive(Clone, Debug)]
 pub struct ServiceProgram {
@@ -123,7 +177,101 @@ impl Dataplane {
         };
         dp.attach_overlay(overlay_ifindex)?;
         dp.pin_service_maps()?;
+        dp.pin_policy_maps()?;
         Ok(dp)
+    }
+
+    fn pin_policy_maps(&mut self) -> Result<()> {
+        let _: HashMap<_, u32, PolicyEpVal> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_POLICY_EP)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_EP} map"))?,
+        )?;
+        let _: HashMap<_, PolicyAllowKeyVal, PolicyAllowValWrap> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_POLICY_IN)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_IN} map"))?,
+        )?;
+        let _: HashMap<_, PolicyAllowKeyVal, PolicyAllowValWrap> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_POLICY_EG)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_EG} map"))?,
+        )?;
+        let _: LpmTrie<_, PolicyLpmVal, PolicyCidrValWrap> = LpmTrie::try_from(
+            self.bpf
+                .map_mut(MAP_POLICY_CIDR_IN)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_CIDR_IN} map"))?,
+        )?;
+        let _: LpmTrie<_, PolicyLpmVal, PolicyCidrValWrap> = LpmTrie::try_from(
+            self.bpf
+                .map_mut(MAP_POLICY_CIDR_EG)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_CIDR_EG} map"))?,
+        )?;
+        let _: HashMap<_, PolicyPortKeyVal, u8> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_POLICY_PORT)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_PORT} map"))?,
+        )?;
+        let _: HashMap<_, CtKeyVal, PolicyCtValWrap> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_POLICY_CT)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_CT} map"))?,
+        )?;
+        Ok(())
+    }
+
+    pub fn replace_policy(&mut self, policy: &PolicyProgram) -> Result<()> {
+        {
+            let mut ep_map: HashMap<_, u32, PolicyEpVal> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_POLICY_EP)
+                    .ok_or_else(|| anyhow!("missing {MAP_POLICY_EP} map"))?,
+            )?;
+            for (ip, ep) in &policy.endpoints {
+                ep_map.insert(ip, &PolicyEpVal(*ep), 0)?;
+            }
+        }
+        replace_allow_map(self, MAP_POLICY_IN, &policy.ingress_allows)?;
+        replace_allow_map(self, MAP_POLICY_EG, &policy.egress_allows)?;
+        replace_cidr_map(self, MAP_POLICY_CIDR_IN, &policy.ingress_cidrs)?;
+        replace_cidr_map(self, MAP_POLICY_CIDR_EG, &policy.egress_cidrs)?;
+        {
+            let mut port_map: HashMap<_, PolicyPortKeyVal, u8> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_POLICY_PORT)
+                    .ok_or_else(|| anyhow!("missing {MAP_POLICY_PORT} map"))?,
+            )?;
+            let existing: Vec<PolicyPortKeyVal> = port_map.keys().collect::<Result<Vec<_>, _>>()?;
+            for (key, val) in &policy.ports {
+                port_map.insert(&PolicyPortKeyVal(*key), val, 0)?;
+            }
+            for key in existing {
+                if !policy.ports.contains_key(&key.0) {
+                    let _ = port_map.remove(&key);
+                }
+            }
+        }
+        {
+            let mut ep_map: HashMap<_, u32, PolicyEpVal> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_POLICY_EP)
+                    .ok_or_else(|| anyhow!("missing {MAP_POLICY_EP} map"))?,
+            )?;
+            let existing: Vec<u32> = ep_map.keys().collect::<Result<Vec<_>, _>>()?;
+            for ip in existing {
+                if !policy.endpoints.contains_key(&ip) {
+                    let _ = ep_map.remove(&ip);
+                }
+            }
+        }
+        flush_policy_ct(self)?;
+        info!(
+            endpoints = policy.endpoints.len(),
+            ingress = policy.ingress_allows.len(),
+            egress = policy.egress_allows.len(),
+            "programmed NetworkPolicy maps"
+        );
+        Ok(())
     }
 
     fn pin_service_maps(&mut self) -> Result<()> {
@@ -180,7 +328,8 @@ impl Dataplane {
                 let _ = backend_map.remove(&key);
             }
             for svc in services {
-                for (slot, (ip, port)) in svc.backends.iter().take(MAX_BACKENDS as usize).enumerate()
+                for (slot, (ip, port)) in
+                    svc.backends.iter().take(MAX_BACKENDS as usize).enumerate()
                 {
                     backend_map.insert(
                         &BackendKeyVal(BackendKey {
@@ -406,6 +555,64 @@ impl Dataplane {
             .join("links")
             .join(format!("{ifindex}-{suffix}"))
     }
+}
+
+fn replace_allow_map(
+    dp: &mut Dataplane,
+    name: &str,
+    desired: &StdHashMap<PolicyAllowKey, PolicyAllowVal>,
+) -> Result<()> {
+    let mut map: HashMap<_, PolicyAllowKeyVal, PolicyAllowValWrap> = HashMap::try_from(
+        dp.bpf
+            .map_mut(name)
+            .ok_or_else(|| anyhow!("missing {name} map"))?,
+    )?;
+    let existing: Vec<PolicyAllowKeyVal> = map.keys().collect::<Result<Vec<_>, _>>()?;
+    for (key, val) in desired {
+        map.insert(&PolicyAllowKeyVal(*key), &PolicyAllowValWrap(*val), 0)?;
+    }
+    for key in existing {
+        if !desired.contains_key(&key.0) {
+            let _ = map.remove(&key);
+        }
+    }
+    Ok(())
+}
+
+fn replace_cidr_map(
+    dp: &mut Dataplane,
+    name: &str,
+    desired: &StdHashMap<(PolicyLpmData, u32), PolicyCidrVal>,
+) -> Result<()> {
+    let mut map: LpmTrie<_, PolicyLpmVal, PolicyCidrValWrap> = LpmTrie::try_from(
+        dp.bpf
+            .map_mut(name)
+            .ok_or_else(|| anyhow!("missing {name} map"))?,
+    )?;
+    let existing: Vec<Key<PolicyLpmVal>> = map.keys().collect::<Result<Vec<_>, _>>()?;
+    for ((data, prefix), val) in desired {
+        let key = Key::new(*prefix, PolicyLpmVal(*data));
+        map.insert(&key, &PolicyCidrValWrap(*val), 0)?;
+    }
+    for key in existing {
+        if !desired.contains_key(&(key.data().0, key.prefix_len())) {
+            let _ = map.remove(&key);
+        }
+    }
+    Ok(())
+}
+
+fn flush_policy_ct(dp: &mut Dataplane) -> Result<()> {
+    let mut map: HashMap<_, CtKeyVal, PolicyCtValWrap> = HashMap::try_from(
+        dp.bpf
+            .map_mut(MAP_POLICY_CT)
+            .ok_or_else(|| anyhow!("missing {MAP_POLICY_CT} map"))?,
+    )?;
+    let existing: Vec<CtKeyVal> = map.keys().collect::<Result<Vec<_>, _>>()?;
+    for key in existing {
+        let _ = map.remove(&key);
+    }
+    Ok(())
 }
 
 fn ensure_bpffs() -> Result<()> {

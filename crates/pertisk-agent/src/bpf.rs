@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Dataplane, EndpointDump, ServiceProgram};
+pub use linux::{Dataplane, EndpointDump, PolicyProgram, ServiceProgram};
 
 #[cfg(not(target_os = "linux"))]
 use anyhow::Result;
@@ -76,6 +76,10 @@ impl Dataplane {
     pub fn replace_services(&mut self, _services: &[ServiceProgram]) -> Result<()> {
         Ok(())
     }
+
+    pub fn replace_policy(&mut self, _policy: &PolicyProgram) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -87,4 +91,23 @@ pub struct ServiceProgram {
     pub proto: u8,
     pub id: u32,
     pub backends: Vec<(std::net::Ipv4Addr, u16)>,
+}
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Debug, Default)]
+pub struct PolicyProgram {
+    pub endpoints: std::collections::HashMap<u32, pertisk_common::PolicyEp>,
+    pub ingress_allows:
+        std::collections::HashMap<pertisk_common::PolicyAllowKey, pertisk_common::PolicyAllowVal>,
+    pub egress_allows:
+        std::collections::HashMap<pertisk_common::PolicyAllowKey, pertisk_common::PolicyAllowVal>,
+    pub ingress_cidrs: std::collections::HashMap<
+        (pertisk_common::PolicyLpmData, u32),
+        pertisk_common::PolicyCidrVal,
+    >,
+    pub egress_cidrs: std::collections::HashMap<
+        (pertisk_common::PolicyLpmData, u32),
+        pertisk_common::PolicyCidrVal,
+    >,
+    pub ports: std::collections::HashMap<pertisk_common::PolicyPortKey, u8>,
 }

@@ -4,7 +4,7 @@ Lightweight Kubernetes CNI in Rust with an Aya eBPF data plane.
 
 ## Status
 
-Phases 0–6 are in place: CNI plumbing, pinned eBPF maps, same-node redirect, Geneve overlay forwarding, and Helm install on a two-node kind cluster. ClusterIP without kube-proxy is Phase 7.
+Phases 0–7 are in place: CNI plumbing, pinned eBPF maps, same-node redirect, Geneve overlay forwarding, Helm install on a two-node kind cluster, and ClusterIP without kube-proxy. NetworkPolicy is Phase 8.
 
 See [tasks/README.md](tasks/README.md) and [docs/architecture.md](docs/architecture.md).
 
@@ -44,12 +44,15 @@ make helm-lint
 kind create cluster --config deploy/kind/kind.yaml
 docker build -f docker/Dockerfile -t pertisk-kcni:dev .
 kind load docker-image pertisk-kcni:dev
+CP_IP="$(docker exec pertisk-kcni-control-plane hostname -I | awk '{print $1}')"
 helm upgrade --install pertisk-kcni deploy/helm/pertisk-kcni \
   --namespace kube-system \
-  --values deploy/helm/pertisk-kcni/values.kind.yaml
+  --values deploy/helm/pertisk-kcni/values.kind.yaml \
+  --set k8sServiceHost="$CP_IP" \
+  --set k8sServicePort=6443
 ```
 
-Lab path: `./scripts/lab-kind-helm.sh`. kube-proxy stays on until Phase 7. The node image must provide the `loopback` CNI plugin.
+Lab path: `./scripts/lab-kind-helm.sh`. kind runs with kube-proxy disabled. The node image must provide the `loopback` CNI plugin. With kube-proxy off, set `k8sServiceHost` to the control-plane InternalIP; the node hostname can resolve to IPv6 first.
 
 On Linux with nightly and bpf-linker:
 

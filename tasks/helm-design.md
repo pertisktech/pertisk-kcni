@@ -34,7 +34,7 @@ kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 networking:
   disableDefaultCNI: true
-  kubeProxyMode: none          # after Phase 7; use default kube-proxy until then
+  kubeProxyMode: none          # Phase 7+
 nodes:
   - role: control-plane
   - role: worker
@@ -48,7 +48,7 @@ nodes:
 | --- | --- |
 | DaemonSet `pertisk-kcni` | `pertisk-agent` on every Linux node |
 | ConfigMap `pertisk-kcni-config` | Datapath and CNI settings |
-| ServiceAccount, ClusterRole, ClusterRoleBinding | Watch Nodes, Pods, later Services and NetworkPolicy |
+| ServiceAccount, ClusterRole, ClusterRoleBinding | Watch Nodes, Pods, Services, EndpointSlices, and NetworkPolicies |
 | Optional PriorityClass | `system-node-critical` if the cluster does not already provide it |
 
 The DaemonSet Pod:

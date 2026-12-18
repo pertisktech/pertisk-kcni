@@ -4,6 +4,7 @@ mod health;
 mod k8s;
 mod net;
 mod peers;
+mod policy;
 mod server;
 mod services;
 
