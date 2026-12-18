@@ -106,7 +106,7 @@ LAN client
 
 The VIP is not assigned as a primary address on every node. Implementation assigns the VIP as a local `/32` (IPv4) or `/128` (IPv6) on the leader's announced interface. The kernel then answers ARP/NDP, and TC ingress on that NIC DNATs the VIP to a backend. Agent restart restores the address while the Lease is held.
 
-Return traffic from backends uses the existing Service reverse path. Direct Server Return is out of scope for v1.
+Return traffic from backends uses the existing Service reverse path. After reverse NAT the reply source is the VIP or NodePort address, which is local on the node. The agent sets `net.ipv4.conf.all.accept_local=1` and `net.ipv4.conf.all.rp_filter=0` so the kernel forwards those replies. Direct Server Return is out of scope for v1.
 
 ## Dual-stack
 

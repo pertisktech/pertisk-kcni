@@ -89,6 +89,8 @@ kx wait --for=condition=Ready "node/$CP" --timeout=180s
 kx wait --for=condition=Ready "node/$WORKER" --timeout=180s
 kx -n kube-system wait --for=condition=Ready pod -l k8s-app=kube-dns --timeout=180s
 kx get kc default -o jsonpath='{.spec.l2Announcements}' | grep -q true
+# Failover stops the worker. Allow a backend to land on the control-plane.
+kx taint nodes "$CP" node-role.kubernetes.io/control-plane:NoSchedule- >/dev/null || true
 
 k apply -f - <<EOF
 apiVersion: kcni.pertisk.io/v1alpha1
@@ -179,6 +181,11 @@ EOF
 
 kx rollout status deploy/web --timeout=180s
 kx rollout status deploy/web2 --timeout=180s
+if ! kx get pods -l app=web --field-selector "spec.nodeName=$CP" --no-headers | grep -q .; then
+  kx scale deploy/web --replicas=3
+  kx rollout status deploy/web --timeout=180s
+fi
+wait_ok "web backend on control-plane" bash -c "docker exec $CP kubectl --kubeconfig /etc/kubernetes/admin.conf get pods -l app=web --field-selector spec.nodeName=$CP --no-headers | grep -q ."
 
 wait_ok "web VIP assigned" bash -c "test -n \"\$(docker exec $CP kubectl --kubeconfig /etc/kubernetes/admin.conf get svc web -o jsonpath='{.status.loadBalancer.ingress[0].ip}')\""
 wait_ok "web2 VIP assigned" bash -c "test -n \"\$(docker exec $CP kubectl --kubeconfig /etc/kubernetes/admin.conf get svc web2 -o jsonpath='{.status.loadBalancer.ingress[0].ip}')\""

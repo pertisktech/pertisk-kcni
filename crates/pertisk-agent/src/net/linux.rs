@@ -69,6 +69,7 @@ pub async fn setup_veth(
         .await?;
 
     disable_rp_filter(host_veth)?;
+    enable_accept_local(host_veth)?;
     enable_proxy_arp(host_veth)?;
     if ip6.is_some() {
         enable_ipv6_iface(host_veth)?;
@@ -218,6 +219,7 @@ async fn configure_existing(
     let host_idx = find_index(handle, host_veth).await?;
     handle.link().set(host_idx).up().execute().await?;
     disable_rp_filter(host_veth)?;
+    enable_accept_local(host_veth)?;
     enable_proxy_arp(host_veth)?;
     if ip6.is_some() {
         enable_ipv6_iface(host_veth)?;
@@ -483,6 +485,7 @@ pub async fn ensure_overlay(mtu: u16) -> Result<u32> {
         .execute()
         .await
         .with_context(|| format!("bring up {OVERLAY_IFACE}"))?;
+    enable_forwarding()?;
     if handle
         .link()
         .set(idx)
@@ -788,12 +791,26 @@ fn disable_rp_filter(iface: &str) -> Result<()> {
     write_sysctl(&format!("/proc/sys/net/ipv4/conf/{iface}/rp_filter"), "0")
 }
 
+fn enable_accept_local(iface: &str) -> Result<()> {
+    write_sysctl(
+        &format!("/proc/sys/net/ipv4/conf/{iface}/accept_local"),
+        "1",
+    )
+}
+
 fn enable_proxy_arp(iface: &str) -> Result<()> {
     write_sysctl(&format!("/proc/sys/net/ipv4/conf/{iface}/proxy_arp"), "1")
 }
 
 fn enable_forwarding() -> Result<()> {
     write_sysctl("/proc/sys/net/ipv4/ip_forward", "1")?;
+    // VIP /32 and NodePort SNAT make reverse-path sources local to the node.
+    // Linux drops those as martians unless accept_local is set, and strict
+    // rp_filter drops them because the VIP is not on the ingress veth.
+    write_sysctl("/proc/sys/net/ipv4/conf/all/accept_local", "1")?;
+    write_sysctl("/proc/sys/net/ipv4/conf/default/accept_local", "1")?;
+    write_sysctl("/proc/sys/net/ipv4/conf/all/rp_filter", "0")?;
+    write_sysctl("/proc/sys/net/ipv4/conf/default/rp_filter", "0")?;
     let _ = write_sysctl("/proc/sys/net/ipv6/conf/all/forwarding", "1");
     Ok(())
 }

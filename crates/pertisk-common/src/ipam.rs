@@ -295,6 +295,9 @@ impl Ipam {
             return Ok(());
         }
         let data = fs::read_to_string(&self.path)?;
+        if data.trim().is_empty() {
+            return Ok(());
+        }
         let disk: DiskState = serde_json::from_str(&data)?;
         if disk.cidr != self.cidr {
             return Err(IpamError::InvalidCidr(format!(
@@ -329,7 +332,12 @@ impl Ipam {
             allocations: self.by_key.values().cloned().collect(),
         };
         let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&disk)?)?;
+        {
+            use std::io::Write;
+            let mut file = fs::File::create(&tmp)?;
+            file.write_all(&serde_json::to_vec_pretty(&disk)?)?;
+            file.sync_all()?;
+        }
         fs::rename(tmp, &self.path)?;
         Ok(())
     }
@@ -481,6 +489,15 @@ mod tests {
         assert_eq!(reloaded.get_v6("c1", "eth0"), Some(first));
         reloaded.release("c1", "eth0").unwrap();
         assert_eq!(reloaded.get_v6("c1", "eth0"), None);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn empty_ipam_file_loads_as_empty() {
+        let path = temp_path();
+        fs::write(&path, "").unwrap();
+        let ipam = Ipam::open("10.244.0.0/24", &path).unwrap();
+        assert_eq!(ipam.allocated(), 0);
         let _ = fs::remove_file(path);
     }
 }

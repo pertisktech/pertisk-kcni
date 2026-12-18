@@ -621,6 +621,7 @@ impl Dataplane {
                     continue;
                 }
                 let _ = fs::write(format!("/proc/sys/net/ipv4/conf/{name}/rp_filter"), "0");
+                let _ = fs::write(format!("/proc/sys/net/ipv4/conf/{name}/accept_local"), "1");
                 pending.push((name, ifindex, ip, ip6));
             }
             {
@@ -754,6 +755,10 @@ impl Dataplane {
     ) -> Result<()> {
         self.attach_iface(host_veth, ifindex, TcAttachType::Ingress, "from")?;
         self.attach_iface(host_veth, ifindex, TcAttachType::Egress, "to")?;
+        let _ = fs::write(
+            format!("/proc/sys/net/ipv4/conf/{host_veth}/accept_local"),
+            "1",
+        );
         let mut endpoints: HashMap<_, u32, EndpointVal> = HashMap::try_from(
             self.bpf
                 .map_mut(MAP_ENDPOINTS)
