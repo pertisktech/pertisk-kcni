@@ -36,9 +36,9 @@ The endpoint map holds 16384 entries. ADD fails closed when the map is full. `/r
 
 ## Masquerade
 
-`config.masquerade` defaults to true. Pod TCP, UDP, and ICMP leaving `clusterCIDR` SNAT on host NIC egress to that interface IPv4. Replies reverse on the same NIC ingress. Set `PERTISK_MASQUERADE=0` to leave the Pod source address unchanged. Cluster east-west traffic stays on the overlay and is not SNATed.
+`config.masquerade` defaults to true. Pod TCP, UDP, and ICMP leaving `clusterCIDR` SNAT on host NIC egress to that interface IPv4. Replies reverse on the same NIC ingress. Set `PERTISK_MASQUERADE=0` to leave the Pod source address unchanged. Cluster east-west traffic stays on the overlay and is not SNATed. Destinations that are cluster node InternalIPs are also left unchanged, so NodePort and LoadBalancer replies keep the backend Pod address for reverse NAT. Host traffic and host replies destined to a remote Pod CIDR are encapsulated on that same NIC egress.
 
-An ABI bump from v8 to v9 needs the pin-wipe procedure in [upgrade.md](./upgrade.md).
+An ABI bump from v10 to v11 needs the pin-wipe procedure in [upgrade.md](./upgrade.md).
 
 ## Dual-stack
 
@@ -46,6 +46,6 @@ An ABI bump from v8 to v9 needs the pin-wipe procedure in [upgrade.md](./upgrade
 
 ## LoadBalancer and L2 announcement
 
-NodePort and LoadBalancer traffic is accepted on host NIC ingress. The datapath DNATs to a backend, SNATs the client source to the receiving node IP, and reverse-NATs the reply so the client still sees the VIP or NodePort. `externalTrafficPolicy: Local` is ignored in this release and treated as Cluster.
+NodePort and LoadBalancer traffic is accepted on host NIC ingress. The datapath DNATs to a backend, SNATs the client source to the receiving node IP, and reverse-NATs the reply so the client still sees the VIP or NodePort. Remote backends return those replies over Geneve to the receiving node, because a raw overlay-source TCP SYN-ACK is not a reliable underlay path. `externalTrafficPolicy: Local` is ignored in this release and treated as Cluster.
 
-`KcniLoadBalancerPool` supplies built-in VIPs. An already assigned `status.loadBalancer.ingress` IP is left unchanged. Overlapping pools are skipped. `config.l2Announcements` / `KcniCluster.spec.l2Announcements` enables ARP/NDP. One Lease per VIP (`kcni-l2-<namespace>-<service>-<family>` in `kube-system`) elects a leader. The leader adds the VIP as a local `/32` or `/128` on the announced interface so the kernel answers ARP/NDP, then sends gratuitous ARP or unsolicited NA. Reverse-path replies use that local VIP or the NodePort address as the source, so the agent enables `net.ipv4.conf.all.accept_local` and disables strict `rp_filter`. Agent restart reacquires leases and restores those addresses. L2 lab: `./scripts/lab-kind-l2.sh`.
+`KcniLoadBalancerPool` supplies built-in VIPs. An already assigned `status.loadBalancer.ingress` IP is left unchanged. Overlapping pools are skipped. `config.l2Announcements` / `KcniCluster.spec.l2Announcements` enables ARP/NDP. One Lease per VIP (`kcni-l2-<namespace>-<service>-<family>` in `kube-system`) elects a leader. The leader adds the VIP as a local `/32` or `/128` on the announced interface so the kernel answers ARP/NDP, then sends gratuitous ARP or unsolicited NA. Reverse-path replies use that local VIP or the NodePort address as the source, so the agent enables `net.ipv4.conf.all.accept_local` and disables strict `rp_filter`. Overlay ingress and overlay-delivered host replies set `rp_filter=0` on `pertisk0`. Agent restart reacquires leases and restores those addresses. L2 lab: `./scripts/lab-kind-l2.sh`.

@@ -19,8 +19,12 @@ pub async fn sync_services(client: &Client, state: &SharedState) -> Result<()> {
     let nodes = client.list_nodes().await?;
     let programmed = build_programs(&services, &slices, &nodes);
     let programmed6 = build_programs6(&services, &slices, &nodes);
+    let node_ips = node_ips4(&nodes);
+    let node_ips6 = node_v6_underlays(&nodes);
     let mut guard = state.lock().await;
     if let Some(dp) = guard.dataplane.as_mut() {
+        dp.replace_node_ips(&node_ips)?;
+        dp.replace_node_ips6(&node_ips6)?;
         dp.replace_services(&programmed)?;
         dp.replace_services6(&programmed6)?;
     }
@@ -441,6 +445,39 @@ fn node_ips6(nodes: &Value) -> Vec<Ipv6Addr> {
             IpAddr::V4(_) => None,
         })
         .collect()
+}
+
+fn node_v6_underlays(nodes: &Value) -> Vec<(Ipv6Addr, Ipv4Addr)> {
+    let mut out = Vec::new();
+    let Some(items) = nodes.get("items").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for node in items {
+        let mut v4 = None;
+        let mut v6s = Vec::new();
+        if let Some(addrs) = node.pointer("/status/addresses").and_then(|v| v.as_array()) {
+            for addr in addrs {
+                if addr.get("type").and_then(|v| v.as_str()) != Some("InternalIP") {
+                    continue;
+                }
+                match addr
+                    .get("address")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse::<IpAddr>().ok())
+                {
+                    Some(IpAddr::V4(ip)) if v4.is_none() => v4 = Some(ip),
+                    Some(IpAddr::V6(ip)) => v6s.push(ip),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(underlay) = v4 {
+            for ip6 in v6s {
+                out.push((ip6, underlay));
+            }
+        }
+    }
+    out
 }
 
 fn node_internal_ips(nodes: &Value) -> Vec<IpAddr> {

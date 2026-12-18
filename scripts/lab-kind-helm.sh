@@ -20,9 +20,17 @@ kx() {
 ctl() {
   local node="$1"
   shift
-  local pod
+  local pod out i
   pod="$(kx -n kube-system get pod -l app.kubernetes.io/name=pertisk-kcni --field-selector "spec.nodeName=${node}" -o jsonpath='{.items[0].metadata.name}')"
-  kx -n kube-system exec "$pod" -- pertiskctl "$@"
+  for i in $(seq 1 8); do
+    if out="$(kx -n kube-system exec "$pod" -- pertiskctl "$@")" && [[ -n "$out" ]]; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "pertiskctl $* failed on $node" >&2
+  return 1
 }
 
 contains() {

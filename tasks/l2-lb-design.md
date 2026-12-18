@@ -106,7 +106,7 @@ LAN client
 
 The VIP is not assigned as a primary address on every node. Implementation assigns the VIP as a local `/32` (IPv4) or `/128` (IPv6) on the leader's announced interface. The kernel then answers ARP/NDP, and TC ingress on that NIC DNATs the VIP to a backend. Agent restart restores the address while the Lease is held.
 
-Return traffic from backends uses the existing Service reverse path. After reverse NAT the reply source is the VIP or NodePort address, which is local on the node. The agent sets `net.ipv4.conf.all.accept_local=1` and `net.ipv4.conf.all.rp_filter=0` so the kernel forwards those replies. Direct Server Return is out of scope for v1.
+Return traffic from backends uses the existing Service reverse path. After reverse NAT the reply source is the VIP or NodePort address, which is local on the node. The agent sets `net.ipv4.conf.all.accept_local=1` and `net.ipv4.conf.all.rp_filter=0` so the kernel forwards those replies. Masquerade does not rewrite replies destined to another node's InternalIP, because NodePort/LB SNAT makes remote backends answer that address. Those remote replies are encapsulated to the receiving node over Geneve so reverse NAT runs on the node that owns the client flow. Host replies destined to a remote Pod CIDR are also encapsulated on NIC egress, so ClusterIP and node-IP traffic that arrived over Geneve can return. Direct Server Return is out of scope for v1. IPv6 VIPs are added with `nodad` so the leader can answer NDP immediately.
 
 ## Dual-stack
 

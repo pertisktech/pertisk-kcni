@@ -16,12 +16,12 @@ use pertisk_common::{
     PolicyCtVal, PolicyEp, PolicyLpmData, PolicyLpmData6, PolicyPortKey, RemoteNode, ServiceKey,
     ServiceKey6, ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX, GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION,
     MAP_BACKENDS, MAP_BACKENDS6, MAP_DROP_COUNT, MAP_ENDPOINTS, MAP_ENDPOINTS6, MAP_EVENTS,
-    MAP_IFACE_ADDR, MAP_IFACE_ADDR6, MAP_NODECFG, MAP_NODECFG6, MAP_PASS_COUNT, MAP_POLICY_ALLOW,
-    MAP_POLICY_CIDR_EG, MAP_POLICY_CIDR_EG6, MAP_POLICY_CIDR_IN, MAP_POLICY_CIDR_IN6,
-    MAP_POLICY_CT, MAP_POLICY_CT6, MAP_POLICY_EG, MAP_POLICY_EG6, MAP_POLICY_EP, MAP_POLICY_EP6,
-    MAP_POLICY_IN, MAP_POLICY_IN6, MAP_POLICY_PORT, MAP_ROUTES, MAP_ROUTES6, MAP_SERVICES,
-    MAP_SERVICES6, MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER, PROG_FROM_OVERLAY,
-    PROG_FROM_UPLINK, PROG_TO_CONTAINER, PROG_TO_UPLINK,
+    MAP_IFACE_ADDR, MAP_IFACE_ADDR6, MAP_NODECFG, MAP_NODECFG6, MAP_NODE_IP, MAP_NODE_IP6,
+    MAP_PASS_COUNT, MAP_POLICY_ALLOW, MAP_POLICY_CIDR_EG, MAP_POLICY_CIDR_EG6, MAP_POLICY_CIDR_IN,
+    MAP_POLICY_CIDR_IN6, MAP_POLICY_CT, MAP_POLICY_CT6, MAP_POLICY_EG, MAP_POLICY_EG6,
+    MAP_POLICY_EP, MAP_POLICY_EP6, MAP_POLICY_IN, MAP_POLICY_IN6, MAP_POLICY_PORT, MAP_ROUTES,
+    MAP_ROUTES6, MAP_SERVICES, MAP_SERVICES6, MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER,
+    PROG_FROM_OVERLAY, PROG_FROM_UPLINK, PROG_TO_CONTAINER, PROG_TO_UPLINK,
 };
 
 use crate::peers::{self, Peer};
@@ -269,6 +269,7 @@ impl Dataplane {
         };
         dp.attach_overlay(overlay_ifindex)?;
         dp.attach_uplinks()?;
+        dp.replace_node_ips(&[snat_ip])?;
         dp.uplinks_attached = true;
         dp.pin_service_maps()?;
         dp.pin_policy_maps()?;
@@ -423,6 +424,11 @@ impl Dataplane {
             self.bpf
                 .map_mut(MAP_POLICY_EP6)
                 .ok_or_else(|| anyhow!("missing {MAP_POLICY_EP6} map"))?,
+        )?;
+        let _: HashMap<_, Addr6Val, u32> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_NODE_IP6)
+                .ok_or_else(|| anyhow!("missing {MAP_NODE_IP6} map"))?,
         )?;
         Ok(())
     }
@@ -692,7 +698,66 @@ impl Dataplane {
         if !peer.cidr6.is_empty() {
             self.add_peer6(&peer.cidr6, peer.underlay)?;
         }
+        self.insert_node_ip(peer.underlay)?;
         info!(cidr = %peer.cidr, underlay = %peer.underlay, "programmed overlay peer");
+        Ok(())
+    }
+
+    pub fn replace_node_ips(&mut self, ips: &[Ipv4Addr]) -> Result<()> {
+        let mut map: HashMap<_, u32, u32> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_NODE_IP)
+                .ok_or_else(|| anyhow!("missing {MAP_NODE_IP} map"))?,
+        )?;
+        let existing: Vec<u32> = map.keys().collect::<Result<Vec<_>, _>>()?;
+        for key in existing {
+            let _ = map.remove(&key);
+        }
+        let mut programmed = StdHashMap::new();
+        programmed.insert(self.snat_ip, self.snat_ip);
+        for ip in ips {
+            programmed.insert(*ip, *ip);
+        }
+        for (ip, underlay) in programmed {
+            map.insert(&u32::from(ip), &u32::from(underlay), 0)?;
+        }
+        Ok(())
+    }
+
+    pub fn replace_node_ips6(&mut self, ips: &[(Ipv6Addr, Ipv4Addr)]) -> Result<()> {
+        let mut map: HashMap<_, Addr6Val, u32> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_NODE_IP6)
+                .ok_or_else(|| anyhow!("missing {MAP_NODE_IP6} map"))?,
+        )?;
+        let existing: Vec<Addr6Val> = map.keys().collect::<Result<Vec<_>, _>>()?;
+        for key in existing {
+            let _ = map.remove(&key);
+        }
+        for (ip, underlay) in ips {
+            map.insert(&Addr6Val(Addr6(ip.octets())), &u32::from(*underlay), 0)?;
+        }
+        if let Ok(local6) = crate::net::iface_ipv6(
+            &crate::net::default_uplink()
+                .map(|(name, _, _)| name)
+                .unwrap_or_else(|_| "eth0".to_string()),
+        ) {
+            map.insert(
+                &Addr6Val(Addr6(local6.octets())),
+                &u32::from(self.snat_ip),
+                0,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn insert_node_ip(&mut self, ip: Ipv4Addr) -> Result<()> {
+        let mut map: HashMap<_, u32, u32> = HashMap::try_from(
+            self.bpf
+                .map_mut(MAP_NODE_IP)
+                .ok_or_else(|| anyhow!("missing {MAP_NODE_IP} map"))?,
+        )?;
+        map.insert(&u32::from(ip), &u32::from(ip), 0)?;
         Ok(())
     }
 

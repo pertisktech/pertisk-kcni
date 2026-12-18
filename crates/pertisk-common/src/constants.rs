@@ -19,7 +19,7 @@ pub const IFACE_HASH_LEN: usize = 12;
 pub const CNI_VERSION: &str = "1.1.0";
 pub const SUPPORTED_CNI_VERSIONS: &[&str] = &["0.3.1", "0.4.0", "1.0.0", "1.1.0"];
 
-pub const MAP_ABI_VERSION: u32 = 9;
+pub const MAP_ABI_VERSION: u32 = 11;
 pub const ENDPOINT_MAP_MAX: u32 = 16384;
 pub const ROUTE_MAP_MAX: u32 = 1024;
 pub const DROP_SLOTS: u32 = 8;
@@ -69,6 +69,8 @@ pub const MAP_EVENTS: &str = "EVENTS";
 pub const MAP_MASQ_FWD: &str = "MASQ_FWD";
 pub const MAP_MASQ_REV: &str = "MASQ_REV";
 pub const MAP_IFACE_ADDR: &str = "IFACE_ADDR";
+pub const MAP_NODE_IP: &str = "NODE_IP";
+pub const MAP_NODE_IP6: &str = "NODE_IP6";
 pub const MAP_ENDPOINTS6: &str = "ENDPOINTS6";
 pub const MAP_NODECFG6: &str = "NODECFG6";
 pub const MAP_ROUTES6: &str = "ROUTES6";

@@ -62,9 +62,13 @@ pub async fn shutdown(client: &Client, node_name: &str) -> Result<()> {
 }
 
 async fn reconcile(client: &Client, state: &SharedState) -> Result<()> {
-    let (enabled, local) = {
+    let (enabled, local, state_dir) = {
         let guard = state.lock().await;
-        (guard.cfg.l2_announcements, guard.cfg.node_name.clone())
+        (
+            guard.cfg.l2_announcements,
+            guard.cfg.node_name.clone(),
+            guard.cfg.state_dir.clone(),
+        )
     };
     let policies = client
         .get_optional(&pertisk_api::l2_announcement_policies_path())
@@ -79,8 +83,10 @@ async fn reconcile(client: &Client, state: &SharedState) -> Result<()> {
         Vec::new()
     };
     let mut held = BTreeSet::new();
+    let mut wanted_leases = HashSet::new();
     for target in &targets {
         let lease = pertisk_api::l2_lease_name(&target.namespace, &target.service, target.family);
+        wanted_leases.insert(lease.clone());
         if try_hold(client, &lease, &local).await? {
             announce(target)?;
             held.insert((target.iface.clone(), target.ip));
@@ -88,7 +94,14 @@ async fn reconcile(client: &Client, state: &SharedState) -> Result<()> {
             let _ = net::del_vip(&target.iface, target.ip);
         }
     }
-    withdraw_unheld(&targets, &held);
+    let previous = load_announced(&state_dir);
+    for (iface, ip) in previous.union(&held) {
+        if !held.contains(&(iface.clone(), *ip)) {
+            let _ = net::del_vip(iface, *ip);
+        }
+    }
+    save_announced(&state_dir, &held)?;
+    release_stale_leases(client, &wanted_leases).await?;
     Ok(())
 }
 
@@ -308,12 +321,59 @@ fn announce(target: &Target) -> Result<()> {
     Ok(())
 }
 
-fn withdraw_unheld(targets: &[Target], held: &BTreeSet<(String, IpAddr)>) {
-    for target in targets {
-        if !held.contains(&(target.iface.clone(), target.ip)) {
-            let _ = net::del_vip(&target.iface, target.ip);
-        }
+fn announced_path(state_dir: &std::path::Path) -> std::path::PathBuf {
+    state_dir.join("l2-announced.json")
+}
+
+fn load_announced(state_dir: &std::path::Path) -> BTreeSet<(String, IpAddr)> {
+    let path = announced_path(state_dir);
+    let Ok(data) = std::fs::read_to_string(&path) else {
+        return BTreeSet::new();
+    };
+    if data.trim().is_empty() {
+        return BTreeSet::new();
     }
+    serde_json::from_str::<Vec<(String, IpAddr)>>(&data)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+fn save_announced(state_dir: &std::path::Path, held: &BTreeSet<(String, IpAddr)>) -> Result<()> {
+    std::fs::create_dir_all(state_dir)?;
+    let path = announced_path(state_dir);
+    let tmp = path.with_extension("json.tmp");
+    let items: Vec<(String, IpAddr)> = held.iter().cloned().collect();
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&items)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+async fn release_stale_leases(client: &Client, wanted: &HashSet<String>) -> Result<()> {
+    let leases = client
+        .get(&format!(
+            "/apis/coordination.k8s.io/v1/namespaces/{LEASE_NS}/leases"
+        ))
+        .await
+        .unwrap_or(json!({"items": []}));
+    let Some(items) = leases.get("items").and_then(|v| v.as_array()) else {
+        return Ok(());
+    };
+    for lease in items {
+        let name = lease
+            .pointer("/metadata/name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if !name.starts_with("kcni-l2-") || wanted.contains(name) {
+            continue;
+        }
+        let _ = client
+            .delete(&format!(
+                "/apis/coordination.k8s.io/v1/namespaces/{LEASE_NS}/leases/{name}"
+            ))
+            .await;
+    }
+    Ok(())
 }
 
 fn ingress_ips(svc: &Value) -> Vec<IpAddr> {

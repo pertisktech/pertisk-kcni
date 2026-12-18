@@ -58,8 +58,8 @@ kind load docker-image "$IMAGE" --name "$CLUSTER"
 KUBECONFIG_FILE="$(mktemp)"
 kind get kubeconfig --name "$CLUSTER" > "$KUBECONFIG_FILE"
 
-CP_IP="$(docker exec "$CP" hostname -I | awk '{print $1}')"
-WORKER_IP="$(docker exec "$WORKER" hostname -I | awk '{print $1}')"
+CP_IP="$(kx get node "$CP" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
+WORKER_IP="$(kx get node "$WORKER" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
 PREFIX="$(echo "$WORKER_IP" | awk -F. '{print $1"."$2"."$3}')"
 POOL_CIDR="${PREFIX}.240/29"
 VIP_HINT="${PREFIX}.241"
@@ -205,6 +205,49 @@ docker run -d --name "$CLIENT" --network "$KIND_NET" busybox:1.36 sleep 3600 >/d
 wait_ok "client reaches web VIP" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$VIP/ | grep -q pertisk-l2"
 wait_ok "client reaches second VIP on the same port" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$VIP2/ | grep -q pertisk-l2-b"
 
+# Remote backends: announce on the control-plane while every web Pod runs on the worker.
+k apply -f - <<EOF
+apiVersion: kcni.pertisk.io/v1alpha1
+kind: KcniL2AnnouncementPolicy
+metadata:
+  name: lan
+spec:
+  serviceSelector: {}
+  nodeSelector:
+    matchExpressions:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+  interfaces:
+    - "^eth[0-9]+"
+  loadBalancerIPs: true
+EOF
+kx patch deploy web --type merge -p "{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"$WORKER\"}}}}}"
+kx rollout status deploy/web --timeout=180s
+wait_ok "web backends only on worker" bash -c "test \"\$(docker exec $CP kubectl --kubeconfig /etc/kubernetes/admin.conf get pods -l app=web --field-selector spec.nodeName=$CP --no-headers | wc -l | tr -d ' ')\" = 0"
+wait_ok "control-plane holds VIP for remote backends" bash -c "test \"\$(docker exec $CP kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system get lease kcni-l2-default-web-ipv4 -o jsonpath='{.spec.holderIdentity}')\" = '$CP'"
+wait_ok "client reaches VIP through a remote backend" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$VIP/ | grep -q pertisk-l2"
+NODEPORT="$(kx get svc web -o jsonpath='{.spec.ports[0].nodePort}')"
+wait_ok "NodePort on control-plane reaches remote backend" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$CP_IP:$NODEPORT/ | grep -q pertisk-l2"
+kx patch deploy web --type json -p '[{"op":"remove","path":"/spec/template/spec/nodeSelector"}]'
+kx rollout status deploy/web --timeout=180s
+k apply -f - <<EOF
+apiVersion: kcni.pertisk.io/v1alpha1
+kind: KcniL2AnnouncementPolicy
+metadata:
+  name: lan
+spec:
+  serviceSelector: {}
+  nodeSelector: {}
+  interfaces:
+    - "^eth[0-9]+"
+  loadBalancerIPs: true
+EOF
+if ! kx get pods -l app=web --field-selector "spec.nodeName=$CP" --no-headers | grep -q .; then
+  kx scale deploy/web --replicas=3
+  kx rollout status deploy/web --timeout=180s
+fi
+wait_ok "web backend on control-plane after remote test" bash -c "docker exec $CP kubectl --kubeconfig /etc/kubernetes/admin.conf get pods -l app=web --field-selector spec.nodeName=$CP --no-headers | grep -q ."
+
 NODEPORT="$(kx get svc web -o jsonpath='{.spec.ports[0].nodePort}')"
 wait_ok "NodePort on worker" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$WORKER_IP:$NODEPORT/ | grep -q pertisk-l2"
 
@@ -262,7 +305,7 @@ kx -n kube-system rollout status daemonset/pertisk-kcni --timeout=180s
 
 kx delete svc web web2 --wait=true
 wait_ok "VIP released from Service status" bash -c "! docker exec $CP kubectl --kubeconfig /etc/kubernetes/admin.conf get svc web >/dev/null 2>&1"
-sleep 4
+sleep 6
 if docker exec "$CP" ip -4 addr show | grep -q "$VIP"; then
   echo "VIP $VIP is still assigned on the control-plane" >&2
   exit 1

@@ -486,6 +486,14 @@ pub async fn ensure_overlay(mtu: u16) -> Result<u32> {
         .await
         .with_context(|| format!("bring up {OVERLAY_IFACE}"))?;
     enable_forwarding()?;
+    let _ = write_sysctl(
+        &format!("/proc/sys/net/ipv4/conf/{OVERLAY_IFACE}/rp_filter"),
+        "0",
+    );
+    let _ = write_sysctl(
+        &format!("/proc/sys/net/ipv4/conf/{OVERLAY_IFACE}/accept_local"),
+        "1",
+    );
     if handle
         .link()
         .set(idx)
@@ -531,29 +539,68 @@ pub fn iface_ipv6(name: &str) -> Result<Ipv6Addr> {
         anyhow::bail!("ip -6 addr show {name} failed");
     }
     let text = String::from_utf8_lossy(&output.stdout);
+    let mut fallback = None;
     for part in text.split_whitespace() {
-        if let Some((addr, _)) = part.split_once('/') {
-            if let Ok(ip) = addr.parse() {
-                return Ok(ip);
+        if let Some((addr, prefix)) = part.split_once('/') {
+            if let Ok(ip) = addr.parse::<Ipv6Addr>() {
+                if prefix != "128" {
+                    return Ok(ip);
+                }
+                fallback = Some(ip);
             }
         }
     }
-    anyhow::bail!("no IPv6 address on {name}")
+    fallback.ok_or_else(|| anyhow!("no IPv6 address on {name}"))
 }
 
 pub fn add_vip(iface: &str, ip: std::net::IpAddr) -> Result<()> {
-    let spec = match ip {
-        std::net::IpAddr::V4(v4) => format!("{v4}/32"),
-        std::net::IpAddr::V6(v6) => format!("{v6}/128"),
-    };
-    let status = std::process::Command::new("ip")
-        .args(["addr", "replace", &spec, "dev", iface])
-        .status()
-        .with_context(|| format!("add VIP {spec} on {iface}"))?;
-    if !status.success() {
-        anyhow::bail!("ip addr replace {spec} dev {iface} failed");
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let spec = format!("{v4}/32");
+            let status = std::process::Command::new("ip")
+                .args(["addr", "replace", &spec, "dev", iface])
+                .status()
+                .with_context(|| format!("add VIP {spec} on {iface}"))?;
+            if !status.success() {
+                anyhow::bail!("ip addr replace {spec} dev {iface} failed");
+            }
+        }
+        std::net::IpAddr::V6(v6) => {
+            let spec = format!("{v6}/128");
+            if ipv6_vip_ready(iface, v6)? {
+                return Ok(());
+            }
+            let _ = std::process::Command::new("ip")
+                .args(["addr", "del", &spec, "dev", iface])
+                .status();
+            let status = std::process::Command::new("ip")
+                .args(["-6", "addr", "add", &spec, "dev", iface, "nodad"])
+                .status()
+                .with_context(|| format!("add VIP {spec} on {iface}"))?;
+            if !status.success() {
+                anyhow::bail!("ip -6 addr add {spec} dev {iface} nodad failed");
+            }
+        }
     }
     Ok(())
+}
+
+fn ipv6_vip_ready(iface: &str, vip: Ipv6Addr) -> Result<bool> {
+    let output = std::process::Command::new("ip")
+        .args(["-6", "addr", "show", "dev", iface])
+        .output()
+        .with_context(|| format!("list IPv6 addresses on {iface}"))?;
+    if !output.status.success() {
+        anyhow::bail!("ip -6 addr show {iface} failed");
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let needle = vip.to_string();
+    for line in text.lines() {
+        if line.contains(&needle) && line.contains("/128") {
+            return Ok(!line.contains("dadfailed") && !line.contains("tentative"));
+        }
+    }
+    Ok(false)
 }
 
 pub fn del_vip(iface: &str, ip: std::net::IpAddr) -> Result<()> {
@@ -669,14 +716,18 @@ pub fn iface_ipv4(name: &str) -> Result<Ipv4Addr> {
         anyhow::bail!("ip addr show {name} failed");
     }
     let text = String::from_utf8_lossy(&output.stdout);
+    let mut fallback = None;
     for part in text.split_whitespace() {
-        if let Some((addr, _)) = part.split_once('/') {
-            if let Ok(ip) = addr.parse() {
-                return Ok(ip);
+        if let Some((addr, prefix)) = part.split_once('/') {
+            if let Ok(ip) = addr.parse::<Ipv4Addr>() {
+                if prefix != "32" {
+                    return Ok(ip);
+                }
+                fallback = Some(ip);
             }
         }
     }
-    anyhow::bail!("no IPv4 address on {name}")
+    fallback.ok_or_else(|| anyhow!("no IPv4 address on {name}"))
 }
 
 pub fn default_uplink() -> Result<(String, u32, Ipv4Addr)> {

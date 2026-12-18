@@ -105,6 +105,9 @@ static MASQ_REV: LruHashMap<CtKey, CtVal> = LruHashMap::pinned(MASQ_CT_MAX, 0);
 #[map]
 static IFACE_ADDR: HashMap<u32, u32> = HashMap::pinned(64, 0);
 
+#[map]
+static NODE_IP: HashMap<u32, u32> = HashMap::pinned(256, 0);
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Scratch {
@@ -137,6 +140,10 @@ fn scratch() -> Result<*mut Scratch, u32> {
 pub(crate) fn skb_ifindex(ctx: &TcContext) -> u32 {
     let skb = ctx.as_ptr() as *const __sk_buff;
     unsafe { (*skb).ifindex }
+}
+
+pub(crate) fn local_snat_ip() -> u32 {
+    NODECFG.get(0).map(|c| c.snat_ip).unwrap_or(0)
 }
 
 #[classifier]
@@ -256,17 +263,34 @@ fn forward_ipv4(ctx: &TcContext, allow_overlay: bool) -> Result<i32, u32> {
         if let Some(remote) = ROUTES.get(&key) {
             return encap_remote(ctx, remote.underlay);
         }
+        if let Some(underlay) = unsafe { NODE_IP.get(&dest) } {
+            let local = NODECFG.get(0).map(|c| c.snat_ip).unwrap_or(0);
+            if dest != local && *underlay != 0 && *underlay != local {
+                return encap_remote(ctx, *underlay);
+            }
+        }
     }
 
     if let Some(cfg) = NODECFG.get(0) {
         if dest != cfg.gateway && ipv4_in_prefix(dest, cfg.network, cfg.prefix) {
             return Err(DROP_UNKNOWN_LOCAL);
         }
-        if !allow_overlay {
+        // Overlay delivery is local-only for Pod CIDRs. Node IPs and clients
+        // outside the cluster still pass so reverse NAT can return NodePort/LB
+        // replies to the original client.
+        if !allow_overlay && ipv4_in_prefix(dest, cfg.cluster_network, cfg.cluster_prefix) {
             return Err(DROP_UNKNOWN_LOCAL);
         }
     }
 
+    pass_to_stack(ctx)
+}
+
+pub(crate) fn pass_to_stack(ctx: &TcContext) -> Result<i32, u32> {
+    // Geneve/overlay frames can arrive as PACKET_OTHERHOST. The kernel drops
+    // those after TC unless the type is rewritten, including reverse-NAT replies
+    // that must be forwarded to the original client.
+    let _ = unsafe { bpf_skb_change_type(ctx.as_ptr().cast(), PACKET_HOST) };
     bump_pass();
     Ok(TC_ACT_OK)
 }
@@ -287,9 +311,28 @@ fn try_to_uplink(ctx: &TcContext) -> Result<i32, u32> {
     let eth_proto = u16::from_be(load::<u16>(ctx, 12)?);
     if eth_proto == ETH_P_IP {
         maybe_masquerade(ctx)?;
+        // Host replies to remote Pods follow the kernel peer route out the NIC.
+        // Encapsulate them so the receiving node sees Geneve instead of a
+        // dest=Pod underlay packet that some bridges drop as untracked.
+        if let Some(action) = encap_if_remote_pod(ctx)? {
+            return Ok(action);
+        }
+    } else if eth_proto == ETH_P_IPV6 {
+        return ipv6::to_uplink(ctx);
     }
     bump_pass();
     Ok(TC_ACT_OK)
+}
+
+fn encap_if_remote_pod(ctx: &TcContext) -> Result<Option<i32>, u32> {
+    let dest = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_DST_OFF)?);
+    let key = Key::new(32, ipv4_lpm_data(dest));
+    if let Some(remote) = ROUTES.get(&key) {
+        if remote.underlay != 0 {
+            return Ok(Some(encap_remote(ctx, remote.underlay)?));
+        }
+    }
+    Ok(None)
 }
 
 fn try_from_uplink(ctx: &TcContext) -> Result<i32, u32> {
@@ -1014,6 +1057,11 @@ fn maybe_masquerade(ctx: &TcContext) -> Result<(), u32> {
         return Ok(());
     }
     if ipv4_in_prefix(dest, cluster_network, cluster_prefix) {
+        return Ok(());
+    }
+    // NodePort/LB SNAT makes backends reply to the receiving node IP. Masquerading
+    // that reply would hide the backend address and break reverse Service NAT.
+    if unsafe { NODE_IP.get(&dest) }.is_some() {
         return Ok(());
     }
     if dest & 0xf000_0000 == 0xe000_0000 || dest == 0xffff_ffff || dest & 0xff00_0000 == 0x7f00_0000

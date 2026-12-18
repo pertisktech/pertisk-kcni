@@ -31,7 +31,8 @@ pub fn save(path: &Path, peers: &[Peer]) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
     {
         use std::io::Write;
-        let mut file = fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
+        let mut file =
+            fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
         file.write_all(&serde_json::to_vec_pretty(peers)?)?;
         file.sync_all()?;
     }

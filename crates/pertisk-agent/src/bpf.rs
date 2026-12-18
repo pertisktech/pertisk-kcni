@@ -91,6 +91,17 @@ impl Dataplane {
         Ok(())
     }
 
+    pub fn replace_node_ips(&mut self, _ips: &[std::net::Ipv4Addr]) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn replace_node_ips6(
+        &mut self,
+        _ips: &[(std::net::Ipv6Addr, std::net::Ipv4Addr)],
+    ) -> Result<()> {
+        Ok(())
+    }
+
     pub fn del_peer6(&mut self, _cidr6: &str) -> Result<()> {
         Ok(())
     }

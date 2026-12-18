@@ -56,6 +56,8 @@ static POLICY_CIDR_EG6: LpmTrie<PolicyLpmData6, PolicyCidrVal> = LpmTrie::pinned
 static POLICY_CT6: LruHashMap<CtKey6, PolicyCtVal> = LruHashMap::pinned(65536, 0);
 #[map]
 static IFACE_ADDR6: HashMap<u32, Addr6> = HashMap::pinned(64, 0);
+#[map]
+static NODE_IP6: HashMap<Addr6, u32> = HashMap::pinned(256, 0);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -133,6 +135,26 @@ pub fn from_overlay(ctx: &TcContext) -> Result<i32, u32> {
     reverse_nat6(ctx)?;
     enforce_policy6(ctx, true)?;
     forward_ipv6(ctx, false)
+}
+
+pub fn to_uplink(ctx: &TcContext) -> Result<i32, u32> {
+    if !ipv6_enabled() {
+        bump_pass();
+        return Ok(TC_ACT_OK);
+    }
+    if is_ndp(ctx)? {
+        bump_pass();
+        return Ok(TC_ACT_OK);
+    }
+    let dest = load::<[u8; 16]>(ctx, IPV6_DST_OFF)?;
+    let key = Key::new(128, dest);
+    if let Some(remote) = ROUTES6.get(&key) {
+        if remote.underlay != 0 {
+            return encap_remote(ctx, remote.underlay);
+        }
+    }
+    bump_pass();
+    Ok(TC_ACT_OK)
 }
 
 pub fn from_uplink(ctx: &TcContext) -> Result<i32, u32> {
@@ -683,17 +705,22 @@ fn forward_ipv6(ctx: &TcContext, allow_overlay: bool) -> Result<i32, u32> {
         if let Some(remote) = ROUTES6.get(&key) {
             return encap_remote(ctx, remote.underlay);
         }
+        if let Some(underlay) = unsafe { NODE_IP6.get(&Addr6(dest)) } {
+            let local = crate::local_snat_ip();
+            if *underlay != 0 && *underlay != local {
+                return encap_remote(ctx, *underlay);
+            }
+        }
     }
     if let Some(cfg) = NODECFG6.get(0) {
         if dest != cfg.gateway && ipv6_in_prefix(dest, cfg.network, cfg.prefix) {
             return Err(DROP_UNKNOWN_LOCAL);
         }
-        if !allow_overlay {
+        if !allow_overlay && ipv6_in_prefix(dest, cfg.cluster_network, cfg.cluster_prefix) {
             return Err(DROP_UNKNOWN_LOCAL);
         }
     }
-    bump_pass();
-    Ok(TC_ACT_OK)
+    crate::pass_to_stack(ctx)
 }
 
 #[inline(never)]
