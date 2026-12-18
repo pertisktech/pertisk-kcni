@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::bpf::PolicyProgram;
 use crate::k8s::Client;
 use crate::server::SharedState;
+use tracing::info;
 
 const PROTO_TCP: u8 = 6;
 const PROTO_UDP: u8 = 17;
@@ -43,11 +44,31 @@ enum PortVal {
 }
 
 pub async fn sync_policy(client: &Client, state: &SharedState) -> Result<()> {
+    match sync_policy_inner(client, state).await {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let guard = state.lock().await;
+            guard
+                .policy_compile_failures
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            tracing::error!(
+                error = %err,
+                "NetworkPolicy sync failed; keeping last good maps"
+            );
+            Err(err)
+        }
+    }
+}
+
+async fn sync_policy_inner(client: &Client, state: &SharedState) -> Result<()> {
     let pods = client.get("/api/v1/pods").await?;
     let namespaces = client.get("/api/v1/namespaces").await?;
     let policies = client
         .get("/apis/networking.k8s.io/v1/networkpolicies")
         .await?;
+    let knp = list_or_empty(client, &pertisk_api::network_policies_path()).await?;
+    let kcnp = list_or_empty(client, &pertisk_api::clusterwide_network_policies_path()).await?;
+    let policies = merge_policies(&policies, &knp, &kcnp);
     let services = client.get("/api/v1/services").await?;
     let local_ips = {
         let guard = state.lock().await;
@@ -62,7 +83,134 @@ pub async fn sync_policy(client: &Client, state: &SharedState) -> Result<()> {
     if let Some(dp) = guard.dataplane.as_mut() {
         dp.replace_policy(&program)?;
     }
+    info!(
+        endpoints = program.endpoints.len(),
+        ingress = program.ingress_allows.len(),
+        egress = program.egress_allows.len(),
+        "compiled NetworkPolicy"
+    );
     Ok(())
+}
+
+async fn list_or_empty(client: &Client, path: &str) -> Result<Value> {
+    Ok(client
+        .get_optional(path)
+        .await?
+        .unwrap_or_else(|| serde_json::json!({"items":[]})))
+}
+
+pub fn merge_policies(network: &Value, knp: &Value, clusterwide: &Value) -> Value {
+    let mut items = network
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if let Some(list) = knp.get("items").and_then(|v| v.as_array()) {
+        for obj in list {
+            items.push(crd_to_network_policy(obj, false));
+        }
+    }
+    if let Some(list) = clusterwide.get("items").and_then(|v| v.as_array()) {
+        for obj in list {
+            items.push(crd_to_network_policy(obj, true));
+        }
+    }
+    serde_json::json!({ "items": items })
+}
+
+fn crd_to_network_policy(obj: &Value, clusterwide: bool) -> Value {
+    let spec = obj.get("spec").cloned().unwrap_or(Value::Null);
+    let mut policy_types = Vec::new();
+    if spec.get("ingress").is_some() {
+        policy_types.push(Value::String("Ingress".into()));
+    }
+    if spec.get("egress").is_some() {
+        policy_types.push(Value::String("Egress".into()));
+    }
+    if policy_types.is_empty() {
+        policy_types.push(Value::String("Ingress".into()));
+    }
+    let endpoint_selector = spec
+        .get("endpointSelector")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    serde_json::json!({
+        "metadata": obj.get("metadata").cloned().unwrap_or(Value::Null),
+        "pertiskClusterwide": clusterwide,
+        "spec": {
+            "podSelector": endpoint_selector,
+            "policyTypes": policy_types,
+            "ingress": convert_rules(spec.get("ingress"), true, clusterwide),
+            "egress": convert_rules(spec.get("egress"), false, clusterwide),
+        }
+    })
+}
+
+fn convert_rules(rules: Option<&Value>, ingress: bool, clusterwide: bool) -> Value {
+    let Some(rules) = rules.and_then(|v| v.as_array()) else {
+        return Value::Array(Vec::new());
+    };
+    let converted: Vec<Value> = rules
+        .iter()
+        .map(|rule| {
+            let peers_key = if ingress {
+                "fromEndpoints"
+            } else {
+                "toEndpoints"
+            };
+            let cidr_key = if ingress { "fromCIDR" } else { "toCIDR" };
+            let dir_key = if ingress { "from" } else { "to" };
+            let mut peers = Vec::new();
+            if let Some(list) = rule.get(peers_key).and_then(|v| v.as_array()) {
+                for sel in list {
+                    let mut peer = serde_json::json!({ "podSelector": sel });
+                    if clusterwide {
+                        peer["namespaceSelector"] = serde_json::json!({});
+                    }
+                    peers.push(peer);
+                }
+            }
+            if let Some(list) = rule.get(cidr_key).and_then(|v| v.as_array()) {
+                for cidr in list {
+                    if let Some(cidr) = cidr.as_str() {
+                        peers.push(serde_json::json!({ "ipBlock": { "cidr": cidr } }));
+                    }
+                }
+            }
+            let mut out = serde_json::Map::new();
+            if !peers.is_empty() {
+                out.insert(dir_key.into(), Value::Array(peers));
+            }
+            if let Some(ports) = rule.get("toPorts") {
+                out.insert("ports".into(), convert_ports(ports));
+            }
+            Value::Object(out)
+        })
+        .collect();
+    Value::Array(converted)
+}
+
+fn convert_ports(ports: &Value) -> Value {
+    let Some(list) = ports.as_array() else {
+        return Value::Array(Vec::new());
+    };
+    Value::Array(
+        list.iter()
+            .map(|port| {
+                let mut out = serde_json::Map::new();
+                if let Some(proto) = port.get("protocol") {
+                    out.insert("protocol".into(), proto.clone());
+                }
+                if let Some(p) = port.get("port") {
+                    out.insert("port".into(), p.clone());
+                }
+                if let Some(end) = port.get("endPort") {
+                    out.insert("endPort".into(), end.clone());
+                }
+                Value::Object(out)
+            })
+            .collect(),
+    )
 }
 
 pub fn compile(
@@ -569,11 +717,15 @@ fn policy_selects(
     pod: &PodInfo,
     _ns_labels: &HashMap<String, HashMap<String, String>>,
 ) -> bool {
+    let clusterwide = policy
+        .get("pertiskClusterwide")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let ns = policy
         .pointer("/metadata/namespace")
         .and_then(|v| v.as_str())
         .unwrap_or_default();
-    if ns != pod.namespace {
+    if !clusterwide && ns != pod.namespace {
         return false;
     }
     match policy.pointer("/spec/podSelector") {
@@ -954,6 +1106,121 @@ mod tests {
             let cidr_prefix = prefix - 32;
             pertisk_common::ipv4_in_prefix(u32::from(peer), u32::from_be(data.addr), cidr_prefix)
         })
+    }
+
+    #[test]
+    fn namespaced_crd_default_deny_and_allow() {
+        let pods = json!({"items":[
+            {"metadata":{"name":"web","namespace":"shop","labels":{"app":"web"}},"status":{"podIP":"10.244.0.2"}},
+            {"metadata":{"name":"frontend","namespace":"shop","labels":{"role":"frontend"}},"status":{"podIP":"10.244.0.3"}},
+            {"metadata":{"name":"other","namespace":"shop","labels":{"role":"other"}},"status":{"podIP":"10.244.0.4"}}
+        ]});
+        let knp = json!({"items":[{
+            "metadata":{"name":"web","namespace":"shop"},
+            "spec":{
+                "endpointSelector":{"matchLabels":{"app":"web"}},
+                "ingress":[{"fromEndpoints":[{"matchLabels":{"role":"frontend"}}]}]
+            }
+        }]});
+        let policies = merge_policies(&json!({"items":[]}), &knp, &json!({"items":[]}));
+        let program = compile(
+            &pods,
+            &json!({"items":[{"metadata":{"name":"shop"}}]}),
+            &policies,
+            &json!({"items":[]}),
+            &local(&["10.244.0.2"]),
+        );
+        let owner = u32::from(Ipv4Addr::new(10, 244, 0, 2));
+        assert!(program.endpoints.contains_key(&owner));
+        let allow = PolicyAllowKey {
+            owner,
+            peer: u32::from(Ipv4Addr::new(10, 244, 0, 3)),
+            port: 0,
+            proto: 0,
+            pad: 0,
+        };
+        let deny = PolicyAllowKey {
+            owner,
+            peer: u32::from(Ipv4Addr::new(10, 244, 0, 4)),
+            port: 0,
+            proto: 0,
+            pad: 0,
+        };
+        assert!(program.ingress_allows.contains_key(&allow));
+        assert!(!program.ingress_allows.contains_key(&deny));
+    }
+
+    #[test]
+    fn clusterwide_crd_selects_across_namespaces() {
+        let pods = json!({"items":[
+            {"metadata":{"name":"web","namespace":"shop","labels":{"app":"web"}},"status":{"podIP":"10.244.0.2"}},
+            {"metadata":{"name":"client","namespace":"team","labels":{"role":"ok"}},"status":{"podIP":"10.244.1.2"}}
+        ]});
+        let kcnp = json!({"items":[{
+            "metadata":{"name":"web-deny"},
+            "spec":{
+                "endpointSelector":{"matchLabels":{"app":"web"}},
+                "ingress":[]
+            }
+        }]});
+        let policies = merge_policies(&json!({"items":[]}), &json!({"items":[]}), &kcnp);
+        let program = compile(
+            &pods,
+            &json!({"items":[{"metadata":{"name":"shop"}},{"metadata":{"name":"team"}}]}),
+            &policies,
+            &json!({"items":[]}),
+            &local(&["10.244.0.2"]),
+        );
+        assert!(program
+            .endpoints
+            .contains_key(&u32::from(Ipv4Addr::new(10, 244, 0, 2))));
+        assert!(program.ingress_allows.is_empty());
+    }
+
+    #[test]
+    fn networkpolicy_and_crd_allows_union() {
+        let pods = json!({"items":[
+            {"metadata":{"name":"web","namespace":"shop","labels":{"app":"web"}},"status":{"podIP":"10.244.0.2"}},
+            {"metadata":{"name":"frontend","namespace":"shop","labels":{"role":"frontend"}},"status":{"podIP":"10.244.0.3"}},
+            {"metadata":{"name":"ops","namespace":"shop","labels":{"role":"ops"}},"status":{"podIP":"10.244.0.4"}}
+        ]});
+        let network = json!({"items":[{
+            "metadata":{"name":"web","namespace":"shop"},
+            "spec":{
+                "podSelector":{"matchLabels":{"app":"web"}},
+                "policyTypes":["Ingress"],
+                "ingress":[{"from":[{"podSelector":{"matchLabels":{"role":"frontend"}}}]}]
+            }
+        }]});
+        let knp = json!({"items":[{
+            "metadata":{"name":"ops","namespace":"shop"},
+            "spec":{
+                "endpointSelector":{"matchLabels":{"app":"web"}},
+                "ingress":[{"fromEndpoints":[{"matchLabels":{"role":"ops"}}]}]
+            }
+        }]});
+        let policies = merge_policies(&network, &knp, &json!({"items":[]}));
+        let program = compile(
+            &pods,
+            &json!({"items":[{"metadata":{"name":"shop"}}]}),
+            &policies,
+            &json!({"items":[]}),
+            &local(&["10.244.0.2"]),
+        );
+        let owner = u32::from(Ipv4Addr::new(10, 244, 0, 2));
+        for peer in ["10.244.0.3", "10.244.0.4"] {
+            let key = PolicyAllowKey {
+                owner,
+                peer: u32::from(peer.parse::<Ipv4Addr>().unwrap()),
+                port: 0,
+                proto: 0,
+                pad: 0,
+            };
+            assert!(
+                program.ingress_allows.contains_key(&key),
+                "missing allow for {peer}"
+            );
+        }
     }
 
     #[test]

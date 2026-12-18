@@ -8,50 +8,50 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 
 ## API crate and manifests
 
-- [ ] Add `pertisk-api` crate with `v1alpha1` types for Wave 1 kinds
-- [ ] Derive CRD schemas from those types
-- [ ] Generate YAML into `deploy/crds/`
-- [ ] Add printer columns and status subresources
-- [ ] Check in a default `KcniCluster` named `default`
-- [ ] Document install order: CRDs, then `KcniCluster`, then DaemonSet
+- [x] Add `pertisk-api` crate with `v1alpha1` types for Wave 1 kinds
+- [x] Derive CRD schemas from those types
+- [x] Generate YAML into `deploy/crds/`
+- [x] Add printer columns and status subresources
+- [x] Check in a default `KcniCluster` named `default`
+- [x] Document install order: CRDs, then `KcniCluster`, then DaemonSet
 
 ## Wave 1 — `KcniCluster`
 
-- [ ] Agent watches `KcniCluster`
-- [ ] Apply `routingMode`, `tunnel`, `mtu`, `kubeProxyReplacement`, `policyEnforcement`, `masquerade`
-- [ ] Reject or ignore `routingMode: Native` until Phase 11
-- [ ] If `KcniCluster` is missing, fall back to the MVP ConfigMap
-- [ ] Single writer updates `KcniCluster.status` from `KcniNode` objects
-- [ ] Condition `ConfigAccepted` goes false on invalid spec; datapath keeps last good config
+- [x] Agent watches `KcniCluster`
+- [x] Apply `routingMode`, `tunnel`, `mtu`, `kubeProxyReplacement`, `policyEnforcement`, `masquerade`
+- [x] Reject or ignore `routingMode: Native` until Phase 11
+- [x] If `KcniCluster` is missing, fall back to the MVP ConfigMap
+- [x] Single writer updates `KcniCluster.status` from `KcniNode` objects
+- [x] Condition `ConfigAccepted` goes false on invalid spec; datapath keeps last good config
 
 ## Wave 1 — `KcniNode`
 
-- [ ] Agent creates or updates `KcniNode` named after the local node
-- [ ] Publish `podCIDR`, `internalIP`, overlay IP, endpoint count, attach state
-- [ ] Keep status able to grow `podCIDRs` / `internalIPs` in Phase 13
-- [ ] Set `DatapathReady` only when programs are attached and IPAM is loaded
-- [ ] On shutdown, mark not ready; GC deletes the object when the Node is gone
+- [x] Agent creates or updates `KcniNode` named after the local node
+- [x] Publish `podCIDR`, `internalIP`, overlay IP, endpoint count, attach state
+- [x] Keep status able to grow `podCIDRs` / `internalIPs` in Phase 13
+- [x] Set `DatapathReady` only when programs are attached and IPAM is loaded
+- [x] On shutdown, mark not ready; GC deletes the object when the Node is gone
 
 ## Wave 1 — `KcniEndpoint`
 
-- [ ] On successful CNI ADD, create or update namespaced `KcniEndpoint` named after the Pod
-- [ ] Set owner reference to the Pod
-- [ ] Publish IP, node, MAC, host ifname, identity, policy mode
-- [ ] Keep status able to grow `podIPs` in Phase 13
-- [ ] On DEL or Pod delete, remove the endpoint object
-- [ ] Status write failure does not fail CNI ADD; retry in the background
+- [x] On successful CNI ADD, create or update namespaced `KcniEndpoint` named after the Pod
+- [x] Set owner reference to the Pod
+- [x] Publish IP, node, MAC, host ifname, identity, policy mode
+- [x] Keep status able to grow `podIPs` in Phase 13
+- [x] On DEL or Pod delete, remove the endpoint object
+- [x] Status write failure does not fail CNI ADD; retry in the background
 - [ ] Measure API QPS on a lab with many Pods; record whether EndpointSlice is needed
 
 ## RBAC and safety
 
-- [ ] Agent ClusterRole for Wave 1 watches and status writes
-- [ ] Agent cannot edit `KcniCluster.spec`
-- [ ] Users can read status kinds
+- [x] Agent ClusterRole for Wave 1 watches and status writes
+- [x] Agent cannot edit `KcniCluster.spec`
+- [x] Users can read status kinds
 - [ ] Packet forwarding continues during a short API outage
 
 ## Validation
 
-- [ ] OpenAPI rejects bad CIDRs, enums, and MTU values
+- [x] OpenAPI rejects bad CIDRs, enums, and MTU values
 - [ ] Reject a second `KcniCluster` or a name other than `default`
 - [ ] Add webhook or CEL when OpenAPI is not enough
 
@@ -85,16 +85,16 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 
 ## Tests
 
-- [ ] Install CRDs on kind; default `KcniCluster` accepted
-- [ ] Change `mtu` or `tunnel` in spec; agents observe the new generation
-- [ ] `kubectl get kn` shows both nodes Ready after CNI install
-- [ ] Create a Pod; matching `KcniEndpoint` appears with the Pod IP
-- [ ] Delete the Pod; `KcniEndpoint` disappears
-- [ ] Delete CRDs is not required for MVP fallback: ConfigMap-only install still forms a cluster
-- [ ] Agent restart republishes `KcniNode` and `KcniEndpoint` status
+- [x] Install CRDs on kind; default `KcniCluster` accepted
+- [x] Change `mtu` or `tunnel` in spec; agents observe the new generation
+- [x] `kubectl get kn` shows both nodes Ready after CNI install
+- [x] Create a Pod; matching `KcniEndpoint` appears with the Pod IP
+- [x] Delete the Pod; `KcniEndpoint` disappears
+- [x] Delete CRDs is not required for MVP fallback: ConfigMap-only install still forms a cluster
+- [x] Agent restart republishes `KcniNode` and `KcniEndpoint` status
 
 ## Exit checklist
 
-- [ ] Wave 1 kinds are served at `kcni.pertisk.io/v1alpha1`
-- [ ] Design doc matches the implemented fields
-- [ ] `pertiskctl` or kubectl can answer “is this node’s datapath ready?” and “what IP did this Pod get?”
+- [x] Wave 1 kinds are served at `kcni.pertisk.io/v1alpha1`
+- [x] Design doc matches the implemented fields
+- [x] `pertiskctl` or kubectl can answer “is this node’s datapath ready?” and “what IP did this Pod get?”

@@ -73,12 +73,39 @@ impl Dataplane {
         Ok(Vec::new())
     }
 
+    pub fn apply_config(&mut self, _cfg: &pertisk_common::Config) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn programs_attached(&self) -> bool {
+        false
+    }
+
     pub fn replace_services(&mut self, _services: &[ServiceProgram]) -> Result<()> {
         Ok(())
     }
 
     pub fn replace_policy(&mut self, _policy: &PolicyProgram) -> Result<()> {
         Ok(())
+    }
+
+    pub fn policy_allow_count(&self) -> u64 {
+        0
+    }
+
+    pub fn services(&self) -> Result<Vec<ServiceDump>> {
+        Ok(Vec::new())
+    }
+
+    pub fn policy_endpoints(&self) -> Result<Vec<(std::net::Ipv4Addr, u32)>> {
+        Ok(Vec::new())
+    }
+
+    pub fn policy_allows(
+        &self,
+        _owner: Option<std::net::Ipv4Addr>,
+    ) -> Result<Vec<PolicyAllowDump>> {
+        Ok(Vec::new())
     }
 }
 
@@ -110,4 +137,23 @@ pub struct PolicyProgram {
         pertisk_common::PolicyCidrVal,
     >,
     pub ports: std::collections::HashMap<pertisk_common::PolicyPortKey, u8>,
+}
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Debug)]
+pub struct ServiceDump {
+    pub vip: std::net::Ipv4Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub backends: Vec<(std::net::Ipv4Addr, u16)>,
+}
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Debug)]
+pub struct PolicyAllowDump {
+    pub owner: std::net::Ipv4Addr,
+    pub peer: std::net::Ipv4Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub direction: String,
 }

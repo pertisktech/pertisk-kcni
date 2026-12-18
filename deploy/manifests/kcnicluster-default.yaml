@@ -1,0 +1,20 @@
+apiVersion: kcni.pertisk.io/v1alpha1
+kind: KcniCluster
+metadata:
+  name: default
+spec:
+  clusterCIDR: "10.244.0.0/16"
+  clusterCIDRv6: ""
+  ipv4:
+    enabled: true
+  ipv6:
+    enabled: false
+  nodeCIDRMaskSize: 24
+  nodeCIDRMaskSizeIPv6: 64
+  routingMode: Overlay
+  tunnel: Geneve
+  mtu: 0
+  kubeProxyReplacement: true
+  l2Announcements: false
+  policyEnforcement: Default
+  masquerade: true

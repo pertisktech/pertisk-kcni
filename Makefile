@@ -2,7 +2,7 @@ VERSION ?= 0.1.0
 IMAGE ?= registry.tools.thaidevops.co/pertisk-kcni
 DOCKER_BUILDER ?= pertisk-kcni-builder
 
-.PHONY: build test build-ebpf image image-push kind-up kind-down fmt clippy lab-netns helm-lint lab-kind-helm
+.PHONY: build test build-ebpf image image-push kind-up kind-down fmt clippy lab-netns helm-lint lab-kind-helm lab-kind-hardening
 
 build:
 	cargo build --workspace --exclude pertisk-ebpf
@@ -47,8 +47,18 @@ helm-lint:
 		--values deploy/helm/pertisk-kcni/values.kind.yaml >/dev/null
 	helm template pertisk-kcni deploy/helm/pertisk-kcni \
 		--namespace kube-system \
+		--values deploy/helm/pertisk-kcni/values.kind.yaml \
+		--skip-crds --set crds.createCluster=false >/dev/null
+	helm template pertisk-kcni deploy/helm/pertisk-kcni \
+		--namespace kube-system \
 		--set kubeProxyReplacement=true \
 		--set k8sServiceHost=pertisk-kcni-control-plane >/dev/null
+	helm template pertisk-kcni deploy/helm/pertisk-kcni \
+		--namespace kube-system \
+		--set kubeProxyReplacement=true \
+		--set k8sServiceHost=pertisk-kcni-control-plane \
+		--set prometheus.enabled=true \
+		--set prometheus.serviceMonitor.enabled=true | grep -q 'kind: ServiceMonitor'
 	if helm template pertisk-kcni deploy/helm/pertisk-kcni \
 		--namespace kube-system \
 		--set kubeProxyReplacement=true >/dev/null; then \
@@ -58,3 +68,6 @@ helm-lint:
 
 lab-kind-helm:
 	./scripts/lab-kind-helm.sh
+
+lab-kind-hardening:
+	./scripts/lab-kind-hardening.sh

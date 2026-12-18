@@ -86,31 +86,31 @@ File: [phase-07-services.md](./phase-07-services.md)
 
 - [x] Compile Kubernetes NetworkPolicy
 - [x] Ingress and egress L3/L4 enforcement
-- [ ] Allow/deny tests; policy survives agent restart
+- [x] Allow/deny tests; policy survives agent restart
 
 File: [phase-08-network-policy.md](./phase-08-network-policy.md)
 
 ## Phase 9 — Observability
 
-- [ ] Health probes, Prometheus metrics, drop events
-- [ ] `pertiskctl` status / endpoints / maps / policy / drops
-- [ ] Troubleshooting doc
+- [x] Health probes, Prometheus metrics, drop events
+- [x] `pertiskctl` status / endpoints / maps / policy / drops
+- [x] Troubleshooting doc
 
 File: [phase-09-observability.md](./phase-09-observability.md)
 
 ## Phase 10 — Hardening
 
-- [ ] Idempotent CNI, optional STATUS/GC
-- [ ] Pin ABI and upgrade runbook
-- [ ] Leak, soak, and failure tests
-- [ ] Performance baseline; dual-stack implementation stays in Phase 13
+- [x] Idempotent CNI, optional STATUS/GC
+- [x] Pin ABI and upgrade runbook
+- [x] Leak, soak, and failure tests
+- [x] Performance baseline; dual-stack implementation stays in Phase 13
 
 File: [phase-10-hardening.md](./phase-10-hardening.md)
 
 ## Phase 11 — Later
 
 - [ ] BGP native routing and optional BGP VIP advertisement
-- [ ] Masquerade and egress
+- [x] Masquerade and egress
 - [ ] Encryption
 - [ ] Operator (Helm chart already exists from Phase 6)
 - [ ] IPv6 single-stack after dual-stack
@@ -120,9 +120,9 @@ File: [phase-11-later.md](./phase-11-later.md)
 
 ## Phase 12 — CRDs
 
-- [ ] Generate `kcni.pertisk.io/v1alpha1` CRDs
-- [ ] Wave 1: `KcniCluster`, `KcniNode`, `KcniEndpoint`
-- [ ] ConfigMap fallback when `KcniCluster` is absent
+- [x] Generate `kcni.pertisk.io/v1alpha1` CRDs
+- [x] Wave 1: `KcniCluster`, `KcniNode`, `KcniEndpoint`
+- [x] ConfigMap fallback when `KcniCluster` is absent
 - [ ] Wave 2: `KcniNetworkPolicy` and `KcniClusterwideNetworkPolicy`
 - [ ] Wave 3–4 only with multi-pool IPAM, BGP, LB, or egress
 

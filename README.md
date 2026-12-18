@@ -4,9 +4,9 @@ Lightweight Kubernetes CNI in Rust with an Aya eBPF data plane.
 
 ## Status
 
-Phases 0–7 are in place: CNI plumbing, pinned eBPF maps, same-node redirect, Geneve overlay forwarding, Helm install on a two-node kind cluster, and ClusterIP without kube-proxy. NetworkPolicy is Phase 8.
+Phases 0–10 are in place: CNI plumbing, pinned eBPF maps, same-node redirect, Geneve overlay forwarding, Helm install on a two-node kind cluster, ClusterIP without kube-proxy, Kubernetes NetworkPolicy, observability (`/metrics`, drop samples, `pertiskctl`), and hardening (CNI 1.1 STATUS/GC, upgrade runbook, leak/soak, performance baseline). Phase 11 starts with Pod egress masquerade. Phase 12 Wave 1 publishes `KcniCluster`, `KcniNode`, and `KcniEndpoint`, with ConfigMap fallback when the cluster CRD is absent. Dual-stack stays in Phase 13.
 
-See [tasks/README.md](tasks/README.md) and [docs/architecture.md](docs/architecture.md).
+See [tasks/README.md](tasks/README.md), [docs/architecture.md](docs/architecture.md), [docs/crds.md](docs/crds.md), [docs/egress.md](docs/egress.md), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/upgrade.md](docs/upgrade.md), [docs/operations.md](docs/operations.md), and [docs/performance.md](docs/performance.md).
 
 ## Prerequisites
 

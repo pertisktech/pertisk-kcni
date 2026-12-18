@@ -1051,6 +1051,7 @@ dependencies = [
  "futures",
  "netlink-packet-route",
  "nix 0.29.0",
+ "pertisk-api",
  "pertisk-common",
  "reqwest",
  "rtnetlink",
@@ -1059,6 +1060,15 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "pertisk-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

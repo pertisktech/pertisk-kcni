@@ -1,6 +1,6 @@
 # CRD design
 
-**Status:** design only. Implementation is [phase-12-crds.md](./phase-12-crds.md).  
+**Status:** Wave 1 implemented. Remaining waves are [phase-12-crds.md](./phase-12-crds.md).  
 **API group:** `kcni.pertisk.io`  
 **First version:** `v1alpha1`
 
@@ -152,7 +152,7 @@ status:
 | `kubeProxyReplacement` | bool | `true` | Matches Phase 7 |
 | `l2Announcements` | bool | `false` | Phase 14 |
 | `policyEnforcement` | enum | `Default` | `Default` = Kubernetes semantics |
-| `masquerade` | bool | `true` | Full SNAT datapath may still be Phase 11; field reserved |
+| `masquerade` | bool | `true` | SNAT datapath is Phase 11; Helm already exposes the value |
 
 ### Status fields
 

@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 pertisk-common = { workspace = true }
+pertisk-api = { path = "../pertisk-api" }
 anyhow = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }

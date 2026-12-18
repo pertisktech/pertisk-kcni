@@ -7,11 +7,13 @@ Post-MVP product surface. Start only after Phase 10 soak is acceptable.
 
 ## Native routing
 
+Design note: [docs/bgp.md](../docs/bgp.md).
+
 - [ ] Design BGP (or other) advertisement of Pod CIDRs
 - [ ] Decide FRR sidecar vs a Rust BGP speaker
 - [ ] Install learned routes into the datapath or kernel FIB
 - [ ] Health-check BGP sessions
-- [ ] Keep overlay as a fallback mode
+- [x] Keep overlay as a fallback mode
 
 ## Node exposure
 
@@ -22,11 +24,15 @@ Post-MVP product surface. Start only after Phase 10 soak is acceptable.
 
 ## Egress
 
-- [ ] Masquerade for Pod traffic leaving the cluster
+Design note: [docs/egress.md](../docs/egress.md). Tests: `scripts/lab-netns.sh`, `scripts/lab-kind-helm.sh`.
+
+- [x] Masquerade for Pod traffic leaving the cluster
 - [ ] Egress gateway (optional)
-- [ ] SNAT source selection
+- [x] SNAT source selection
 
 ## Encryption
+
+Design note: [docs/encryption.md](../docs/encryption.md).
 
 - [ ] Node-to-node encryption design (WireGuard or IPsec)
 - [ ] Key rotation
@@ -56,5 +62,5 @@ Post-MVP product surface. Start only after Phase 10 soak is acceptable.
 
 ## Exit checklist
 
-- [ ] Each completed track has tests and docs
-- [ ] Overlay MVP path still works when later features are off
+- [x] Each completed track has tests and docs
+- [x] Overlay MVP path still works when later features are off

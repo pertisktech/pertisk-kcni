@@ -128,6 +128,20 @@ impl Ipam {
         self.by_key.values()
     }
 
+    pub fn allocated(&self) -> usize {
+        self.by_key.len()
+    }
+
+    pub fn capacity(&self) -> usize {
+        let host_bits = 32 - self.prefix;
+        let size = 1usize << host_bits;
+        size.saturating_sub(3)
+    }
+
+    pub fn cidr(&self) -> &str {
+        &self.cidr
+    }
+
     pub fn record_pod(
         &mut self,
         container_id: &str,
@@ -275,6 +289,32 @@ mod tests {
         assert_eq!(reloaded.get("c1", "eth0"), Some(first));
         reloaded.release("c1", "eth0").unwrap();
         assert_eq!(reloaded.get("c1", "eth0"), None);
+        assert_eq!(reloaded.capacity(), 253);
+        assert_eq!(reloaded.allocated(), 0);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn concurrent_allocate_is_unique() {
+        let path = temp_path();
+        let ipam = std::sync::Mutex::new(Ipam::open("10.244.0.0/24", &path).unwrap());
+        std::thread::scope(|scope| {
+            for i in 0..32 {
+                let ipam = &ipam;
+                scope.spawn(move || {
+                    ipam.lock()
+                        .unwrap()
+                        .allocate(&format!("c{i}"), "eth0")
+                        .unwrap();
+                });
+            }
+        });
+        let ipam = ipam.lock().unwrap();
+        let mut ips: Vec<_> = ipam.allocations().map(|a| a.ip).collect();
+        ips.sort();
+        ips.dedup();
+        assert_eq!(ips.len(), 32);
+        assert_eq!(ipam.allocated(), 32);
         let _ = fs::remove_file(path);
     }
 

@@ -148,8 +148,11 @@ agent:
     requests:
       cpu: 50m
       memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
   securityContext:
-    privileged: true          # lab default; tighten in Phase 10
+    privileged: true          # ADD still needs netlink, netns, and bpffs
   hostPaths:
     bpf: /sys/fs/bpf
     run: /run/pertisk-kcni

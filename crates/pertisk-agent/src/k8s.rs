@@ -47,6 +47,13 @@ impl Client {
     }
 
     async fn get_inner(&self, path: &str) -> Result<Value> {
+        match self.get_optional(path).await? {
+            Some(value) => Ok(value),
+            None => anyhow::bail!("GET {path} failed: 404"),
+        }
+    }
+
+    pub async fn get_optional(&self, path: &str) -> Result<Option<Value>> {
         let token = read_token()?;
         let resp = self
             .http
@@ -57,10 +64,73 @@ impl Client {
             .with_context(|| format!("GET {path}"))?;
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
+        if status.as_u16() == 404 {
+            return Ok(None);
+        }
         if !status.is_success() {
             anyhow::bail!("GET {path} failed: {status} {body}");
         }
-        Ok(serde_json::from_str(&body)?)
+        Ok(Some(serde_json::from_str(&body)?))
+    }
+
+    pub async fn post_json(&self, path: &str, body: &Value) -> Result<Value> {
+        self.send_json(reqwest::Method::POST, path, body, "application/json")
+            .await
+    }
+
+    pub async fn patch_json(&self, path: &str, body: &Value) -> Result<Value> {
+        self.send_json(
+            reqwest::Method::PATCH,
+            path,
+            body,
+            "application/merge-patch+json",
+        )
+        .await
+    }
+
+    pub async fn delete(&self, path: &str) -> Result<()> {
+        let token = read_token()?;
+        let resp = self
+            .http
+            .delete(format!("{}{path}", self.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .with_context(|| format!("DELETE {path}"))?;
+        let status = resp.status();
+        if status.as_u16() == 404 || status.is_success() {
+            return Ok(());
+        }
+        let body = resp.text().await.unwrap_or_default();
+        anyhow::bail!("DELETE {path} failed: {status} {body}");
+    }
+
+    async fn send_json(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &Value,
+        content_type: &str,
+    ) -> Result<Value> {
+        let token = read_token()?;
+        let resp = self
+            .http
+            .request(method.clone(), format!("{}{path}", self.base))
+            .bearer_auth(token)
+            .header("Content-Type", content_type)
+            .json(body)
+            .send()
+            .await
+            .with_context(|| format!("{method} {path}"))?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            anyhow::bail!("{method} {path} failed: {status} {text}");
+        }
+        if text.is_empty() {
+            return Ok(Value::Null);
+        }
+        Ok(serde_json::from_str(&text)?)
     }
 
     pub async fn get_node(&self, name: &str) -> Result<Value> {
@@ -160,6 +230,12 @@ async fn watch_policy(client: Client, state: SharedState) -> Result<()> {
     let policies = client
         .get("/apis/networking.k8s.io/v1/networkpolicies")
         .await?;
+    let knp = client
+        .get_optional(&pertisk_api::network_policies_path())
+        .await?;
+    let kcnp = client
+        .get_optional(&pertisk_api::clusterwide_network_policies_path())
+        .await?;
     let pod_rv = resource_version(&pods);
     let ns_rv = resource_version(&namespaces);
     let pol_rv = resource_version(&policies);
@@ -183,6 +259,28 @@ async fn watch_policy(client: Client, state: SharedState) -> Result<()> {
         state.clone(),
         format!("/api/v1/namespaces?watch=true&resourceVersion={ns_rv}"),
     );
+    if let Some(list) = knp {
+        spawn_policy_watch(
+            client.clone(),
+            state.clone(),
+            format!(
+                "{}?watch=true&resourceVersion={}",
+                pertisk_api::network_policies_path(),
+                resource_version(&list)
+            ),
+        );
+    }
+    if let Some(list) = kcnp {
+        spawn_policy_watch(
+            client.clone(),
+            state.clone(),
+            format!(
+                "{}?watch=true&resourceVersion={}",
+                pertisk_api::clusterwide_network_policies_path(),
+                resource_version(&list)
+            ),
+        );
+    }
     watch_loop(
         &client,
         &format!("/apis/networking.k8s.io/v1/networkpolicies?watch=true&resourceVersion={pol_rv}"),
@@ -351,7 +449,7 @@ async fn watch_pods(client: Client, node_name: String, state: SharedState) -> Re
     .await
 }
 
-async fn watch_loop<F, Fut>(client: &Client, path: &str, mut on_event: F) -> Result<()>
+pub async fn watch_loop<F, Fut>(client: &Client, path: &str, mut on_event: F) -> Result<()>
 where
     F: FnMut(Value) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
@@ -424,6 +522,22 @@ pub fn node_ipv4_cidr(node: &Value) -> Option<String> {
                 c.as_str()
                     .filter(|s| s.contains('.'))
                     .map(|s| s.to_string())
+            })
+        })
+}
+
+pub fn node_internal_ip_str(node: &Value) -> Option<String> {
+    node.pointer("/status/addresses")
+        .and_then(|v| v.as_array())
+        .and_then(|addrs| {
+            addrs.iter().find_map(|addr| {
+                let typ = addr.get("type").and_then(|v| v.as_str())?;
+                let ip = addr.get("address").and_then(|v| v.as_str())?;
+                if typ == "InternalIP" && ip.contains('.') {
+                    Some(ip.to_string())
+                } else {
+                    None
+                }
             })
         })
 }

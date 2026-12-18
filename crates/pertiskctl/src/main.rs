@@ -22,6 +22,11 @@ enum Command {
         #[command(subcommand)]
         command: PeerCommand,
     },
+    Maps,
+    Policy {
+        ip: Option<String>,
+    },
+    Drops,
 }
 
 #[derive(Subcommand, Debug)]
@@ -50,6 +55,15 @@ async fn main() -> Result<()> {
             }
             PeerCommand::Del { cidr } => rpc(Request::DelPeer { cidr }).await,
         },
+        Command::Maps => rpc(Request::Maps).await,
+        Command::Policy { ip } => {
+            let ip = match ip {
+                Some(raw) => Some(raw.parse()?),
+                None => None,
+            };
+            rpc(Request::Policy { ip }).await
+        }
+        Command::Drops => rpc(Request::Drops).await,
     }
 }
 

@@ -16,6 +16,7 @@ pub struct EndpointV4 {
 }
 
 /// Node CIDR used to drop unknown local destinations instead of kernel-forwarding them.
+/// Cluster CIDR, SNAT address, and masquerade flags are ABI v7.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeCfg {
@@ -24,6 +25,11 @@ pub struct NodeCfg {
     pub prefix: u32,
     pub overlay_ifindex: u32,
     pub tunnel_id: u32,
+    pub cluster_network: u32,
+    pub cluster_prefix: u32,
+    pub snat_ip: u32,
+    pub masquerade: u32,
+    pub uplink_ifindex: u32,
 }
 
 /// Remote node underlay used as the Geneve VTEP.
@@ -146,6 +152,19 @@ pub struct PolicyCtVal {
     pub pad: [u8; 7],
 }
 
+/// Drop sample exported on the EVENTS ring buffer. Addresses and ports are host order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DropEvent {
+    pub src: u32,
+    pub dst: u32,
+    pub sport: u16,
+    pub dport: u16,
+    pub proto: u8,
+    pub reason: u8,
+    pub pad: u16,
+}
+
 /// Convert a host-order IPv4 value into the big-endian key bytes LPM tries expect.
 pub const fn ipv4_lpm_data(addr: u32) -> u32 {
     addr.to_be()
@@ -184,7 +203,7 @@ mod tests {
     fn endpoint_v4_layout_is_stable() {
         assert_eq!(size_of::<EndpointV4>(), 20);
         assert_eq!(align_of::<EndpointV4>(), 4);
-        assert_eq!(size_of::<NodeCfg>(), 20);
+        assert_eq!(size_of::<NodeCfg>(), 40);
         assert_eq!(size_of::<RemoteNode>(), 4);
         assert_eq!(size_of::<ServiceKey>(), 8);
         assert_eq!(size_of::<ServiceVal>(), 8);
@@ -199,5 +218,6 @@ mod tests {
         assert_eq!(size_of::<PolicyCidrVal>(), 8);
         assert_eq!(size_of::<PolicyPortKey>(), 8);
         assert_eq!(size_of::<PolicyCtVal>(), 8);
+        assert_eq!(size_of::<DropEvent>(), 16);
     }
 }

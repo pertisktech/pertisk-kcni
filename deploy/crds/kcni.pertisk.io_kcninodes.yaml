@@ -1,0 +1,75 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: kcninodes.kcni.pertisk.io
+spec:
+  group: kcni.pertisk.io
+  scope: Cluster
+  names:
+    plural: kcninodes
+    singular: kcninode
+    kind: KcniNode
+    shortNames: ["kn"]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: PodCIDR
+          type: string
+          jsonPath: .status.podCIDR
+        - name: Ready
+          type: boolean
+          jsonPath: .status.programsAttached
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                mtu:
+                  type: integer
+                  nullable: true
+            status:
+              type: object
+              properties:
+                podCIDR:
+                  type: string
+                podCIDRs:
+                  type: array
+                  items:
+                    type: string
+                internalIP:
+                  type: string
+                internalIPs:
+                  type: array
+                  items:
+                    type: string
+                overlayIP:
+                  type: string
+                endpointCount:
+                  type: integer
+                programsAttached:
+                  type: boolean
+                observedGeneration:
+                  type: integer
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: ["type", "status"]
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string

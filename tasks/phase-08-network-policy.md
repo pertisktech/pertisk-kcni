@@ -31,18 +31,18 @@ Enforce standard Kubernetes NetworkPolicy at L3/L4. This is the last MVP phase.
 
 ## Tests
 
-- [ ] Default cluster: two Pods ping (no policies)
-- [ ] Ingress deny from another namespace; allow from a labeled Pod
-- [ ] Port-restricted allow (TCP 80 only)
-- [ ] ipBlock allow and except
-- [ ] Egress deny to a Service CIDR or Pod, then allow DNS + that destination
-- [ ] Agent restart; policy still enforced
-- [ ] Delete policy; traffic restored
+- [x] Default cluster: two Pods ping (no policies)
+- [x] Ingress deny from another namespace; allow from a labeled Pod
+- [x] Port-restricted allow (TCP 80 only)
+- [x] ipBlock allow and except
+- [x] Egress deny to a Service CIDR or Pod, then allow DNS + that destination
+- [x] Agent restart; policy still enforced
+- [x] Delete policy; traffic restored
 
 ## Exit checklist
 
-- [ ] Ingress and egress policy tests pass on kind
-- [ ] MVP matrix from [summary.md](./summary.md) is green
+- [x] Ingress and egress policy tests pass on kind
+- [x] MVP matrix from [summary.md](./summary.md) is green
 - [x] Known gaps (SCTP, named-port edge cases, IPv6 `ipBlock` until Phase 13) are listed
 
 ## Map keys (ABI v5)
@@ -52,6 +52,8 @@ Enforce standard Kubernetes NetworkPolicy at L3/L4. This is the last MVP phase.
 - `POLICY_CIDR_IN` / `POLICY_CIDR_EG`: LPM `{owner, addr}` with prefix `32 + CIDR length`
 - `POLICY_PORT`: `{rule_id, port, proto}` for CIDR rules that restrict ports
 - `POLICY_CT`: 5-tuple of allowed flows and their replies
+
+Ingress cannot rely only on `to_container`: `bpf_redirect_peer` delivers to the destination Pod without traversing the destination host veth. Ingress is also checked on `from_container` after Service DNAT and on `from_overlay` before local redirect.
 
 ## Known gaps
 

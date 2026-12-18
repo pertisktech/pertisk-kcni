@@ -7,7 +7,7 @@ use futures::TryStreamExt;
 use netlink_packet_route::address::AddressAttribute;
 use netlink_packet_route::link::LinkAttribute;
 use nix::sched::{setns, CloneFlags};
-use pertisk_common::constants::{GENEVE_PORT, HOST_DUMMY, OVERLAY_IFACE};
+use pertisk_common::constants::{GENEVE_PORT, HOST_DUMMY, IFACE_PREFIX, OVERLAY_IFACE};
 use rtnetlink::{new_connection, Handle};
 
 #[allow(clippy::too_many_arguments)]
@@ -144,12 +144,12 @@ pub async fn teardown_veth(host_veth: &str) -> Result<()> {
     let (conn, handle, _) = new_connection()?;
     tokio::spawn(conn);
     if let Ok(idx) = find_index(&handle, host_veth).await {
-        handle
-            .link()
-            .del(idx)
-            .execute()
-            .await
-            .with_context(|| format!("delete {host_veth}"))?;
+        if let Err(err) = handle.link().del(idx).execute().await {
+            if find_index(&handle, host_veth).await.is_err() {
+                return Ok(());
+            }
+            return Err(err).with_context(|| format!("delete {host_veth}"));
+        }
     }
     Ok(())
 }
@@ -361,6 +361,70 @@ pub fn iface_mtu(name: &str) -> Result<u16> {
     raw.trim()
         .parse()
         .with_context(|| format!("parse MTU {raw}"))
+}
+
+pub fn iface_ifindex(name: &str) -> Result<u32> {
+    let raw = std::fs::read_to_string(format!("/sys/class/net/{name}/ifindex"))
+        .with_context(|| format!("read ifindex for {name}"))?;
+    raw.trim()
+        .parse()
+        .with_context(|| format!("parse ifindex {raw}"))
+}
+
+pub fn iface_ipv4(name: &str) -> Result<Ipv4Addr> {
+    let output = std::process::Command::new("ip")
+        .args(["-4", "-o", "addr", "show", "dev", name])
+        .output()
+        .with_context(|| format!("list IPv4 addresses on {name}"))?;
+    if !output.status.success() {
+        anyhow::bail!("ip addr show {name} failed");
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    for part in text.split_whitespace() {
+        if let Some((addr, _)) = part.split_once('/') {
+            if let Ok(ip) = addr.parse() {
+                return Ok(ip);
+            }
+        }
+    }
+    anyhow::bail!("no IPv4 address on {name}")
+}
+
+pub fn default_uplink() -> Result<(String, u32, Ipv4Addr)> {
+    let routes = std::fs::read_to_string("/proc/net/route").context("read /proc/net/route")?;
+    for line in routes.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 2 || cols[1] != "00000000" {
+            continue;
+        }
+        let name = cols[0].to_string();
+        let ifindex = iface_ifindex(&name)?;
+        let ip = iface_ipv4(&name)?;
+        return Ok((name, ifindex, ip));
+    }
+    let name = "eth0".to_string();
+    Ok((name.clone(), iface_ifindex(&name)?, iface_ipv4(&name)?))
+}
+
+pub fn masq_ifaces() -> Result<Vec<(String, u32)>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir("/sys/class/net").context("list host interfaces")? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name == "lo"
+            || name == OVERLAY_IFACE
+            || name == HOST_DUMMY
+            || name.starts_with(IFACE_PREFIX)
+        {
+            continue;
+        }
+        if let Ok(ifindex) = iface_ifindex(&name) {
+            out.push((name, ifindex));
+        }
+    }
+    if out.is_empty() {
+        anyhow::bail!("no uplink interface available for masquerade");
+    }
+    Ok(out)
 }
 
 pub fn iface_mac(name: &str) -> Result<[u8; 6]> {

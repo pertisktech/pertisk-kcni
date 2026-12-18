@@ -1,0 +1,18 @@
+{{- if .Values.prometheus.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pertisk-kcni.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pertisk-kcni.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ include "pertisk-kcni.name" . }}
+  ports:
+    - name: metrics
+      port: {{ .Values.prometheus.port }}
+      targetPort: health
+      protocol: TCP
+{{- end }}

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/pertisk-common",
+    "crates/pertisk-api",
     "crates/pertisk-agent",
     "crates/pertisk-cni",
     "crates/pertiskctl",
@@ -9,6 +10,7 @@ members = [
 ]
 default-members = [
     "crates/pertisk-common",
+    "crates/pertisk-api",
     "crates/pertisk-agent",
     "crates/pertisk-cni",
     "crates/pertiskctl",

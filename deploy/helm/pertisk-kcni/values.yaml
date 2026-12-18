@@ -44,6 +44,9 @@ agent:
     requests:
       cpu: 50m
       memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
   securityContext:
     privileged: true
   hostPaths:
@@ -59,7 +62,7 @@ serviceAccount:
   name: pertisk-kcni
 
 crds:
-  install: false
+  install: true
   createCluster: true
 
 operator:
@@ -71,5 +74,7 @@ prometheus:
   port: 9962
   serviceMonitor:
     enabled: false
+    interval: 15s
+    additionalLabels: {}
 
 cleanupOnDelete: false

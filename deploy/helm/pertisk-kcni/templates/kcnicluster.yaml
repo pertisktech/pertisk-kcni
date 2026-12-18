@@ -1,0 +1,24 @@
+{{- if .Values.crds.createCluster }}
+apiVersion: kcni.pertisk.io/v1alpha1
+kind: KcniCluster
+metadata:
+  name: default
+  labels:
+    {{- include "pertisk-kcni.labels" . | nindent 4 }}
+spec:
+  clusterCIDR: {{ .Values.config.clusterCIDR | quote }}
+  clusterCIDRv6: {{ .Values.config.clusterCIDRv6 | quote }}
+  ipv4:
+    enabled: {{ .Values.config.ipv4.enabled }}
+  ipv6:
+    enabled: {{ .Values.config.ipv6.enabled }}
+  nodeCIDRMaskSize: 24
+  nodeCIDRMaskSizeIPv6: 64
+  routingMode: {{ .Values.config.routingMode | title }}
+  tunnel: {{ .Values.config.tunnel | title }}
+  mtu: {{ .Values.config.mtu }}
+  kubeProxyReplacement: {{ .Values.kubeProxyReplacement }}
+  l2Announcements: {{ .Values.config.l2Announcements }}
+  policyEnforcement: {{ .Values.config.policyEnforcement | title }}
+  masquerade: {{ .Values.config.masquerade }}
+{{- end }}

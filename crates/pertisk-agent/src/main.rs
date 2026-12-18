@@ -1,8 +1,10 @@
 mod bpf;
 mod cni_install;
+mod crd;
 mod health;
 mod k8s;
 mod net;
+mod observe;
 mod peers;
 mod policy;
 mod server;

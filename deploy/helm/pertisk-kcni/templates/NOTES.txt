@@ -7,6 +7,20 @@ Wait for rollout:
   kubectl -n {{ .Release.Namespace }} rollout status daemonset/{{ include "pertisk-kcni.fullname" . }}
   kubectl get nodes
 
+Inspect node state:
+  kubectl get kc,kn,ke,knp,kcnp -A
+  kubectl -n {{ .Release.Namespace }} exec ds/{{ include "pertisk-kcni.fullname" . }} -- pertiskctl status
+  kubectl -n {{ .Release.Namespace }} exec ds/{{ include "pertisk-kcni.fullname" . }} -- pertiskctl drops
+
+Helm does not upgrade files in crds/. Apply deploy/crds before a chart upgrade when CRD schemas change.
+ConfigMap fallback still works with helm install --skip-crds --set crds.createCluster=false.
+
+{{- if .Values.prometheus.enabled }}
+Metrics:
+  kubectl -n {{ .Release.Namespace }} get svc {{ include "pertisk-kcni.fullname" . }}
+  Agents also expose /metrics on hostPort {{ .Values.prometheus.port }}.
+{{- end }}
+
 {{- if .Values.kubeProxyReplacement }}
 kube-proxy replacement is enabled. Create the cluster with kube-proxy disabled.
 Agent API access uses k8sServiceHost={{ .Values.k8sServiceHost }}:{{ .Values.k8sServicePort }}.

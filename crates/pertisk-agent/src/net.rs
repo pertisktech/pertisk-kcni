@@ -2,9 +2,9 @@
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{
-    delete_peer_route, ensure_overlay, find_pod_mac, iface_has_ipv4_in_netns, iface_mac,
-    iface_mac_in_netns, iface_mtu, link_index, list_host_veths, replace_peer_route, setup_veth,
-    teardown_veth,
+    default_uplink, delete_peer_route, ensure_overlay, find_pod_mac, iface_has_ipv4_in_netns,
+    iface_ipv4, iface_mac, iface_mac_in_netns, iface_mtu, link_index, list_host_veths, masq_ifaces,
+    replace_peer_route, setup_veth, teardown_veth,
 };
 
 #[cfg(not(target_os = "linux"))]
@@ -80,4 +80,22 @@ pub fn replace_peer_route(_cidr: &str, _underlay: Ipv4Addr) -> Result<()> {
 #[cfg(not(target_os = "linux"))]
 pub fn delete_peer_route(_cidr: &str) -> Result<()> {
     Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
+pub fn default_uplink() -> Result<(String, u32, Ipv4Addr)> {
+    anyhow::bail!("uplink lookup requires Linux")
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
+pub fn masq_ifaces() -> Result<Vec<(String, u32)>> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
+pub fn iface_ipv4(_name: &str) -> Result<Ipv4Addr> {
+    anyhow::bail!("iface IPv4 lookup requires Linux")
 }

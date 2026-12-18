@@ -21,6 +21,8 @@ pub struct Config {
     pub cni_conf_dst: PathBuf,
     pub cni_exclusive: bool,
     pub health_addr: String,
+    pub cluster_cidr: String,
+    pub masquerade: bool,
 }
 
 impl Default for Config {
@@ -41,6 +43,8 @@ impl Default for Config {
             cni_conf_dst: PathBuf::from(CNI_CONF),
             cni_exclusive: true,
             health_addr: "0.0.0.0:9962".to_string(),
+            cluster_cidr: String::new(),
+            masquerade: true,
         }
     }
 }
@@ -97,7 +101,26 @@ impl Config {
         if let Ok(v) = env::var("PERTISK_HEALTH_ADDR") {
             cfg.health_addr = v;
         }
+        if let Ok(v) = env::var("PERTISK_CLUSTER_CIDR") {
+            cfg.cluster_cidr = v;
+        } else if cfg.kubernetes {
+            cfg.cluster_cidr = DEFAULT_CLUSTER_CIDR.to_string();
+        }
+        if let Ok(v) = env::var("PERTISK_MASQUERADE") {
+            cfg.masquerade = !matches!(
+                v.to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            );
+        }
         cfg
+    }
+
+    pub fn cluster_cidr_or_pod(&self) -> &str {
+        if self.cluster_cidr.is_empty() {
+            &self.pod_cidr
+        } else {
+            &self.cluster_cidr
+        }
     }
 
     pub fn ipam_path(&self) -> PathBuf {

@@ -13,9 +13,9 @@ pub mod naming;
 pub mod rpc;
 
 pub use abi::{
-    ipv4_bits, ipv4_in_prefix, ipv4_lpm_data, BackendKey, BackendVal, CtKey, CtVal, EndpointV4,
-    MapAbiVersion, NodeCfg, PolicyAllowKey, PolicyAllowVal, PolicyCidrVal, PolicyCtVal, PolicyEp,
-    PolicyLpmData, PolicyPortKey, RemoteNode, ServiceKey, ServiceVal, CT_FLAG_HAIRPIN,
+    ipv4_bits, ipv4_in_prefix, ipv4_lpm_data, BackendKey, BackendVal, CtKey, CtVal, DropEvent,
+    EndpointV4, MapAbiVersion, NodeCfg, PolicyAllowKey, PolicyAllowVal, PolicyCidrVal, PolicyCtVal,
+    PolicyEp, PolicyLpmData, PolicyPortKey, RemoteNode, ServiceKey, ServiceVal, CT_FLAG_HAIRPIN,
 };
 pub use constants::*;
 

@@ -15,4 +15,5 @@ fn cni_version_prints_supported_versions() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("supportedVersions"));
     assert!(stdout.contains("1.0.0"));
+    assert!(stdout.contains("1.1.0"));
 }

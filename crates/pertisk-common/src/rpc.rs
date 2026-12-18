@@ -35,6 +35,21 @@ pub enum Request {
         cidr: String,
     },
     Peers,
+    Maps,
+    Policy {
+        #[serde(default)]
+        ip: Option<Ipv4Addr>,
+    },
+    Drops,
+    Gc {
+        attachments: Vec<GcAttachment>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GcAttachment {
+    pub container_id: String,
+    pub ifname: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,6 +64,53 @@ pub struct EndpointInfo {
     pub ifindex: u32,
     pub host_mac: String,
     pub pod_mac: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub container_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pod_namespace: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pod_name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ServiceInfo {
+    pub vip: Ipv4Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub backends: Vec<(Ipv4Addr, u16)>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PolicyEndpointInfo {
+    pub ip: Ipv4Addr,
+    pub flags: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PolicyAllowInfo {
+    pub owner: Ipv4Addr,
+    pub peer: Ipv4Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub direction: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MapsInfo {
+    pub endpoints: Vec<EndpointInfo>,
+    pub services: Vec<ServiceInfo>,
+    pub policy_endpoints: Vec<PolicyEndpointInfo>,
+    pub policy_allows: Vec<PolicyAllowInfo>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DropInfo {
+    pub src: Ipv4Addr,
+    pub dst: Ipv4Addr,
+    pub sport: u16,
+    pub dport: u16,
+    pub proto: u8,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -80,6 +142,24 @@ pub struct Response {
     pub endpoints: Option<Vec<EndpointInfo>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub peers: Option<Vec<PeerInfo>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pod_cidr: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ready: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipam_allocated: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipam_free: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maps: Option<MapsInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy: Option<Vec<PolicyAllowInfo>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy_flags: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drops: Option<Vec<DropInfo>>,
 }
 
 impl Response {
@@ -99,25 +179,35 @@ impl Response {
             drop_counts: None,
             endpoints: None,
             peers: None,
+            pod_cidr: None,
+            kernel: None,
+            ready: None,
+            ipam_allocated: None,
+            ipam_free: None,
+            maps: None,
+            policy: None,
+            policy_flags: None,
+            drops: None,
         }
     }
 
     pub fn err(msg: impl Into<String>) -> Self {
-        Self {
-            ok: false,
-            error: Some(msg.into()),
-            ip: None,
-            prefix: None,
-            gateway: None,
-            mtu: None,
-            host_veth: None,
-            version: Some(crate::VERSION.to_string()),
-            pin_path: None,
-            attached: None,
-            pass_count: None,
-            drop_counts: None,
-            endpoints: None,
-            peers: None,
-        }
+        let mut resp = Self::ok();
+        resp.ok = false;
+        resp.error = Some(msg.into());
+        resp
+    }
+}
+
+pub fn drop_reason_name(reason: u32) -> &'static str {
+    match reason {
+        crate::DROP_PARSE => "parse",
+        crate::DROP_UNKNOWN_LOCAL => "unknown_local",
+        crate::DROP_REDIRECT => "redirect",
+        crate::DROP_TUNNEL => "tunnel",
+        crate::DROP_SERVICE => "service",
+        crate::DROP_POLICY => "policy",
+        crate::DROP_MASQ => "masq",
+        _ => "other",
     }
 }

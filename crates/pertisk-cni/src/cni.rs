@@ -15,6 +15,15 @@ struct NetConf {
     cni_version: Option<String>,
     #[serde(rename = "type")]
     plugin_type: Option<String>,
+    #[serde(rename = "cni.dev/valid-attachments", default)]
+    valid_attachments: Vec<ValidAttachment>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ValidAttachment {
+    #[serde(rename = "containerID")]
+    container_id: String,
+    ifname: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +81,8 @@ pub fn run() -> Result<()> {
         "ADD" => cmd_add(),
         "DEL" => cmd_del(),
         "CHECK" => cmd_check(),
+        "STATUS" => cmd_status(),
+        "GC" => cmd_gc(),
         other => Err(anyhow!("unsupported CNI_COMMAND {other}")),
     }
 }
@@ -151,6 +162,38 @@ fn cmd_check() -> Result<()> {
     Ok(())
 }
 
+fn cmd_status() -> Result<()> {
+    let _ = read_conf().ok();
+    let resp = rpc(Request::Status)?;
+    if !resp.ok {
+        return Err(anyhow!(resp
+            .error
+            .unwrap_or_else(|| "STATUS failed".into())));
+    }
+    if resp.ready == Some(false) {
+        return Err(anyhow!("agent is not ready"));
+    }
+    Ok(())
+}
+
+fn cmd_gc() -> Result<()> {
+    let conf = read_conf()?;
+    validate_conf(&conf)?;
+    let attachments = conf
+        .valid_attachments
+        .into_iter()
+        .map(|item| pertisk_common::rpc::GcAttachment {
+            container_id: item.container_id,
+            ifname: item.ifname,
+        })
+        .collect();
+    let resp = rpc(Request::Gc { attachments })?;
+    if !resp.ok {
+        return Err(anyhow!(resp.error.unwrap_or_else(|| "GC failed".into())));
+    }
+    Ok(())
+}
+
 fn rpc(req: Request) -> Result<Response> {
     let cfg = Config::from_env();
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -185,6 +228,7 @@ fn read_conf() -> Result<NetConf> {
         return Ok(NetConf {
             cni_version: Some(CNI_VERSION.to_string()),
             plugin_type: None,
+            valid_attachments: Vec::new(),
         });
     }
     serde_json::from_str(&buf).context("parse CNI config")

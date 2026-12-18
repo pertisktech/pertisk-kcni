@@ -13,15 +13,22 @@ MVP matrix from the phase plan.
 | Agent restart, existing Pods still ping | 4, 6 | pass (`scripts/lab-kind-helm.sh` helm upgrade) |
 | ClusterIP + DNS with kube-proxy off | 7 | pass (`scripts/lab-kind-helm.sh`) |
 | Hairpin, Service scale/delete, maps after agent restart | 7 | pass (`scripts/lab-kind-helm.sh`) |
-| NetworkPolicy allow/deny | 8 | pending |
-| NetworkPolicy survives agent restart; delete restores traffic | 8 | pending |
-| DEL leaves no veth/IP/map leak | 2, 6, 10 | pass (`scripts/lab-kind-helm.sh` ping Pod delete) |
+| NetworkPolicy allow/deny | 8 | pass (`scripts/lab-kind-helm.sh`) |
+| NetworkPolicy survives agent restart; delete restores traffic | 8 | pass (`scripts/lab-kind-helm.sh`) |
+| DEL leaves no veth/IP/map leak | 2, 6, 10 | pass (`scripts/lab-kind-helm.sh` ping Pod delete, `scripts/lab-kind-hardening.sh` soak) |
+| Metrics scrape, CLI dumps, policy drop samples | 9 | pass (`scripts/lab-kind-helm.sh`) |
+| CNI 1.1 STATUS/GC, idempotent ADD/DEL, socket 0660 | 10 | pass (`scripts/lab-netns.sh`, `scripts/lab-kind-helm.sh`, `scripts/lab-kind-hardening.sh`) |
+| DaemonSet restart keeps nodes Ready; ABI pins present | 10 | pass (`scripts/lab-kind-hardening.sh`) |
+| Create/delete soak; Service + NetworkPolicy soak | 10 | pass (`scripts/lab-kind-hardening.sh`) |
+| Ping/TCP and agent RSS baseline | 10 | pass (`docs/performance.md`) |
+| Pod masquerade off cluster; overlay still works | 11 | pass (`scripts/lab-netns.sh`, `scripts/lab-kind-helm.sh`) |
+| Wave 1 CRDs: `kc,kn,ke`, generation observe, ConfigMap fallback | 12 | pass (`scripts/lab-kind-helm.sh`) |
 
-Pinned maps live under `/sys/fs/bpf/pertisk` (`ABI`, `ENDPOINTS`, `NODECFG`, `ROUTES`, `SERVICES`, `BACKENDS`, `CT_FWD`, `CT_REV`, `POLICY_EP`, `POLICY_IN`, `POLICY_EG`, `POLICY_CIDR_IN`, `POLICY_CIDR_EG`, `POLICY_PORT`, `POLICY_CT`, counters). Links live under `links/`, programs under `progs/`. Equivalent inspection: `bpftool map show pinned /sys/fs/bpf/pertisk/ENDPOINTS` and `pertiskctl endpoints`. Overlay peers: `pertiskctl peer add <cidr> <underlay>`.
+Pinned maps live under `/sys/fs/bpf/pertisk` (`ABI`, `ENDPOINTS`, `NODECFG`, `ROUTES`, `SERVICES`, `BACKENDS`, `CT_FWD`, `CT_REV`, `POLICY_EP`, `POLICY_IN`, `POLICY_EG`, `POLICY_CIDR_IN`, `POLICY_CIDR_EG`, `POLICY_PORT`, `POLICY_CT`, `POLICY_ALLOW`, `EVENTS`, `MASQ_FWD`, `MASQ_REV`, `IFACE_ADDR`, counters). Links live under `links/`, programs under `progs/`. Equivalent inspection: `bpftool map show pinned /sys/fs/bpf/pertisk/ENDPOINTS` and `pertiskctl endpoints`. Overlay peers: `pertiskctl peer add <cidr> <underlay>`. Troubleshooting: [troubleshooting.md](./troubleshooting.md).
 
 kind is created with `kubeProxyMode: none`. The Helm lab points the agent at the control-plane InternalIP on port 6443.
 
-The endpoint map holds 16384 entries. ADD fails if the map is full.
+The endpoint map holds 16384 entries. ADD fails if the map is full. The kind labs do not fill the map. `/readyz` fails when `/sys/fs/bpf` is not a bpf mount; the labs do not unmount bpffs on a live node. Upgrade steps are in [upgrade.md](./upgrade.md).
 
 ## Local commands
 
@@ -33,6 +40,7 @@ make image
 make lab-netns           # Linux + root
 make helm-lint
 ./scripts/lab-kind-helm.sh
+./scripts/lab-kind-hardening.sh
 ```
 
 CNI unit tests do not need root. Netns ADD/DEL needs Linux and `CAP_NET_ADMIN`.

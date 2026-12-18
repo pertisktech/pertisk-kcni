@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 use aya::maps::lpm_trie::{Key, LpmTrie};
-use aya::maps::{Array, HashMap};
+use aya::maps::{Array, HashMap, MapData, MapError, RingBuf};
 use aya::programs::links::FdLink;
 use aya::programs::{tc, SchedClassifier, TcAttachType};
 use aya::{Ebpf, EbpfLoader};
@@ -14,10 +14,11 @@ use pertisk_common::{
     ipv4_lpm_data, BackendKey, BackendVal, Config, CtKey, EndpointV4, NodeCfg, PolicyAllowKey,
     PolicyAllowVal, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData, PolicyPortKey, RemoteNode,
     ServiceKey, ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX, GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION,
-    MAP_BACKENDS, MAP_DROP_COUNT, MAP_ENDPOINTS, MAP_NODECFG, MAP_PASS_COUNT, MAP_POLICY_CIDR_EG,
-    MAP_POLICY_CIDR_IN, MAP_POLICY_CT, MAP_POLICY_EG, MAP_POLICY_EP, MAP_POLICY_IN,
-    MAP_POLICY_PORT, MAP_ROUTES, MAP_SERVICES, MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER,
-    PROG_FROM_OVERLAY, PROG_TO_CONTAINER,
+    MAP_BACKENDS, MAP_DROP_COUNT, MAP_ENDPOINTS, MAP_EVENTS, MAP_IFACE_ADDR, MAP_NODECFG,
+    MAP_PASS_COUNT, MAP_POLICY_ALLOW, MAP_POLICY_CIDR_EG, MAP_POLICY_CIDR_IN, MAP_POLICY_CT,
+    MAP_POLICY_EG, MAP_POLICY_EP, MAP_POLICY_IN, MAP_POLICY_PORT, MAP_ROUTES, MAP_SERVICES,
+    MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER, PROG_FROM_OVERLAY, PROG_FROM_UPLINK,
+    PROG_TO_CONTAINER, PROG_TO_UPLINK,
 };
 
 use crate::peers::{self, Peer};
@@ -128,10 +129,31 @@ pub struct EndpointDump {
     pub pod_mac: [u8; 6],
 }
 
+#[derive(Clone, Debug)]
+pub struct ServiceDump {
+    pub vip: Ipv4Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub backends: Vec<(Ipv4Addr, u16)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PolicyAllowDump {
+    pub owner: Ipv4Addr,
+    pub peer: Ipv4Addr,
+    pub port: u16,
+    pub proto: u8,
+    pub direction: String,
+}
+
 pub struct Dataplane {
     bpf: Ebpf,
     pin_path: PathBuf,
     attached: Vec<u32>,
+    overlay_ifindex: u32,
+    snat_ip: Ipv4Addr,
+    uplink_ifindex: u32,
+    uplinks_attached: bool,
 }
 
 impl Dataplane {
@@ -158,9 +180,12 @@ impl Dataplane {
         load_and_pin_program(&mut bpf, PROG_FROM_CONTAINER, &cfg.pin_path)?;
         load_and_pin_program(&mut bpf, PROG_TO_CONTAINER, &cfg.pin_path)?;
         load_and_pin_program(&mut bpf, PROG_FROM_OVERLAY, &cfg.pin_path)?;
+        load_and_pin_program(&mut bpf, PROG_FROM_UPLINK, &cfg.pin_path)?;
+        load_and_pin_program(&mut bpf, PROG_TO_UPLINK, &cfg.pin_path)?;
         clear_link_pins(&cfg.pin_path)?;
         write_abi(&mut bpf)?;
-        write_nodecfg(&mut bpf, &cfg.pod_cidr, overlay_ifindex)?;
+        let (_uplink_name, uplink_ifindex, snat_ip) = crate::net::default_uplink()?;
+        write_nodecfg(&mut bpf, cfg, overlay_ifindex, snat_ip, uplink_ifindex)?;
 
         info!(
             pin = %cfg.pin_path.display(),
@@ -174,11 +199,32 @@ impl Dataplane {
             bpf,
             pin_path: cfg.pin_path.clone(),
             attached: Vec::new(),
+            overlay_ifindex,
+            snat_ip,
+            uplink_ifindex,
+            uplinks_attached: false,
         };
         dp.attach_overlay(overlay_ifindex)?;
+        if cfg.masquerade {
+            dp.attach_uplinks()?;
+            dp.uplinks_attached = true;
+        }
         dp.pin_service_maps()?;
         dp.pin_policy_maps()?;
+        let _: Array<_, u64> = Array::try_from(
+            dp.bpf
+                .map(MAP_POLICY_ALLOW)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_ALLOW} map"))?,
+        )?;
         Ok(dp)
+    }
+
+    pub fn take_ringbuf(&mut self) -> Result<RingBuf<MapData>> {
+        let map = self
+            .bpf
+            .take_map(MAP_EVENTS)
+            .ok_or_else(|| anyhow!("missing {MAP_EVENTS} map"))?;
+        RingBuf::try_from(map).map_err(|err: MapError| anyhow!(err))
     }
 
     fn pin_policy_maps(&mut self) -> Result<()> {
@@ -350,6 +396,25 @@ impl Dataplane {
         Ok(())
     }
 
+    pub fn apply_config(&mut self, cfg: &Config) -> Result<()> {
+        write_nodecfg(
+            &mut self.bpf,
+            cfg,
+            self.overlay_ifindex,
+            self.snat_ip,
+            self.uplink_ifindex,
+        )?;
+        if cfg.masquerade && !self.uplinks_attached {
+            self.attach_uplinks()?;
+            self.uplinks_attached = true;
+        }
+        Ok(())
+    }
+
+    pub fn programs_attached(&self) -> bool {
+        !self.attached.is_empty() || self.overlay_ifindex != 0
+    }
+
     pub fn attach_overlay(&mut self, ifindex: u32) -> Result<()> {
         self.attach_named(
             OVERLAY_IFACE,
@@ -358,6 +423,43 @@ impl Dataplane {
             "overlay",
             PROG_FROM_OVERLAY,
         )
+    }
+
+    pub fn attach_uplinks(&mut self) -> Result<()> {
+        let mut uplinks = Vec::new();
+        {
+            let mut iface_addr: HashMap<_, u32, u32> = HashMap::try_from(
+                self.bpf
+                    .map_mut(MAP_IFACE_ADDR)
+                    .ok_or_else(|| anyhow!("missing {MAP_IFACE_ADDR} map"))?,
+            )?;
+            for (name, ifindex) in crate::net::masq_ifaces()? {
+                let Ok(ip) = crate::net::iface_ipv4(&name) else {
+                    continue;
+                };
+                let _ = fs::write(format!("/proc/sys/net/ipv4/conf/{name}/rp_filter"), "0");
+                iface_addr.insert(&ifindex, &u32::from(ip), 0)?;
+                uplinks.push((name, ifindex, ip));
+            }
+        }
+        for (name, ifindex, ip) in uplinks {
+            self.attach_named(
+                &name,
+                ifindex,
+                TcAttachType::Ingress,
+                "uplink",
+                PROG_FROM_UPLINK,
+            )?;
+            self.attach_named(
+                &name,
+                ifindex,
+                TcAttachType::Egress,
+                "uplink-eg",
+                PROG_TO_UPLINK,
+            )?;
+            info!(iface = %name, ifindex, snat = %ip, "attached masquerade path");
+        }
+        Ok(())
     }
 
     pub fn add_peer(&mut self, peer: &Peer) -> Result<()> {
@@ -500,6 +602,72 @@ impl Dataplane {
         Ok(out)
     }
 
+    pub fn policy_allow_count(&self) -> u64 {
+        let Some(map) = self.bpf.map(MAP_POLICY_ALLOW) else {
+            return 0;
+        };
+        Array::<_, u64>::try_from(map)
+            .ok()
+            .and_then(|m| m.get(&0, 0).ok())
+            .unwrap_or(0)
+    }
+
+    pub fn services(&self) -> Result<Vec<ServiceDump>> {
+        let svc_map: HashMap<_, ServiceKeyVal, ServiceValWrap> = HashMap::try_from(
+            self.bpf
+                .map(MAP_SERVICES)
+                .ok_or_else(|| anyhow!("missing {MAP_SERVICES} map"))?,
+        )?;
+        let backend_map: HashMap<_, BackendKeyVal, BackendValWrap> = HashMap::try_from(
+            self.bpf
+                .map(MAP_BACKENDS)
+                .ok_or_else(|| anyhow!("missing {MAP_BACKENDS} map"))?,
+        )?;
+        let mut out = Vec::new();
+        for key in svc_map.keys() {
+            let key = key?;
+            let val = svc_map.get(&key, 0)?;
+            let mut backends = Vec::new();
+            for slot in 0..val.0.count {
+                let be_key = BackendKeyVal(BackendKey { id: val.0.id, slot });
+                if let Ok(be) = backend_map.get(&be_key, 0) {
+                    backends.push((Ipv4Addr::from(be.0.ip), be.0.port));
+                }
+            }
+            out.push(ServiceDump {
+                vip: Ipv4Addr::from(key.0.vip),
+                port: key.0.port,
+                proto: key.0.proto,
+                backends,
+            });
+        }
+        out.sort_by_key(|s| (u32::from(s.vip), s.port, s.proto));
+        Ok(out)
+    }
+
+    pub fn policy_endpoints(&self) -> Result<Vec<(Ipv4Addr, u32)>> {
+        let map: HashMap<_, u32, PolicyEpVal> = HashMap::try_from(
+            self.bpf
+                .map(MAP_POLICY_EP)
+                .ok_or_else(|| anyhow!("missing {MAP_POLICY_EP} map"))?,
+        )?;
+        let mut out = Vec::new();
+        for key in map.keys() {
+            let key = key?;
+            let val = map.get(&key, 0)?;
+            out.push((Ipv4Addr::from(key), val.0.flags));
+        }
+        out.sort_by_key(|(ip, _)| u32::from(*ip));
+        Ok(out)
+    }
+
+    pub fn policy_allows(&self, owner: Option<Ipv4Addr>) -> Result<Vec<PolicyAllowDump>> {
+        let mut out = Vec::new();
+        out.extend(dump_allows(self, MAP_POLICY_IN, "ingress", owner)?);
+        out.extend(dump_allows(self, MAP_POLICY_EG, "egress", owner)?);
+        Ok(out)
+    }
+
     fn attach_iface(
         &mut self,
         host_veth: &str,
@@ -615,6 +783,36 @@ fn flush_policy_ct(dp: &mut Dataplane) -> Result<()> {
     Ok(())
 }
 
+fn dump_allows(
+    dp: &Dataplane,
+    name: &str,
+    direction: &str,
+    owner: Option<Ipv4Addr>,
+) -> Result<Vec<PolicyAllowDump>> {
+    let map: HashMap<_, PolicyAllowKeyVal, PolicyAllowValWrap> = HashMap::try_from(
+        dp.bpf
+            .map(name)
+            .ok_or_else(|| anyhow!("missing {name} map"))?,
+    )?;
+    let mut out = Vec::new();
+    for key in map.keys() {
+        let key = key?;
+        if let Some(want) = owner {
+            if key.0.owner != u32::from(want) {
+                continue;
+            }
+        }
+        out.push(PolicyAllowDump {
+            owner: Ipv4Addr::from(key.0.owner),
+            peer: Ipv4Addr::from(key.0.peer),
+            port: key.0.port,
+            proto: key.0.proto,
+            direction: direction.to_string(),
+        });
+    }
+    Ok(out)
+}
+
 fn ensure_bpffs() -> Result<()> {
     let path = Path::new("/sys/fs/bpf");
     if !path.exists() {
@@ -664,8 +862,15 @@ fn write_abi(bpf: &mut Ebpf) -> Result<()> {
     Ok(())
 }
 
-fn write_nodecfg(bpf: &mut Ebpf, cidr: &str, overlay_ifindex: u32) -> Result<()> {
-    let (network, prefix, gateway) = parse_cidr(cidr)?;
+fn write_nodecfg(
+    bpf: &mut Ebpf,
+    cfg: &Config,
+    overlay_ifindex: u32,
+    snat_ip: Ipv4Addr,
+    uplink_ifindex: u32,
+) -> Result<()> {
+    let (network, prefix, gateway) = parse_cidr(&cfg.pod_cidr)?;
+    let (cluster_network, cluster_prefix, _) = parse_cidr(cfg.cluster_cidr_or_pod())?;
     let mut map: Array<_, NodeCfgVal> = Array::try_from(
         bpf.map_mut(MAP_NODECFG)
             .ok_or_else(|| anyhow!("missing {MAP_NODECFG} map"))?,
@@ -678,9 +883,20 @@ fn write_nodecfg(bpf: &mut Ebpf, cidr: &str, overlay_ifindex: u32) -> Result<()>
             prefix: u32::from(prefix),
             overlay_ifindex,
             tunnel_id: GENEVE_VNI,
+            cluster_network: u32::from(cluster_network),
+            cluster_prefix: u32::from(cluster_prefix),
+            snat_ip: u32::from(snat_ip),
+            masquerade: u32::from(cfg.masquerade),
+            uplink_ifindex,
         }),
         0,
     )?;
+    info!(
+        snat = %snat_ip,
+        cluster = cfg.cluster_cidr_or_pod(),
+        masquerade = cfg.masquerade,
+        "programmed node datapath config"
+    );
     Ok(())
 }
 

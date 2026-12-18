@@ -27,8 +27,18 @@ jobs:
             --values deploy/helm/pertisk-kcni/values.kind.yaml >/dev/null
           helm template pertisk-kcni deploy/helm/pertisk-kcni \
             --namespace kube-system \
+            --values deploy/helm/pertisk-kcni/values.kind.yaml \
+            --skip-crds --set crds.createCluster=false >/dev/null
+          helm template pertisk-kcni deploy/helm/pertisk-kcni \
+            --namespace kube-system \
             --set kubeProxyReplacement=true \
             --set k8sServiceHost=pertisk-kcni-control-plane >/dev/null
+          helm template pertisk-kcni deploy/helm/pertisk-kcni \
+            --namespace kube-system \
+            --set kubeProxyReplacement=true \
+            --set k8sServiceHost=pertisk-kcni-control-plane \
+            --set prometheus.enabled=true \
+            --set prometheus.serviceMonitor.enabled=true | grep -q 'kind: ServiceMonitor'
           if helm template pertisk-kcni deploy/helm/pertisk-kcni \
             --namespace kube-system \
             --set kubeProxyReplacement=true >/dev/null; then

@@ -2,22 +2,23 @@
 #![no_main]
 
 use aya_ebpf::{
-    bindings::{bpf_tunnel_key, TC_ACT_OK, TC_ACT_REDIRECT, TC_ACT_SHOT},
+    bindings::{__sk_buff, bpf_tunnel_key, TC_ACT_OK, TC_ACT_REDIRECT, TC_ACT_SHOT},
     helpers::{bpf_redirect, bpf_redirect_peer, bpf_skb_set_tunnel_key},
     macros::{classifier, map},
     maps::{
         lpm_trie::{Key, LpmTrie},
-        Array, HashMap, LruHashMap, PerCpuArray,
+        Array, HashMap, LruHashMap, PerCpuArray, RingBuf,
     },
     programs::TcContext,
     EbpfContext,
 };
 use pertisk_common::{
-    ipv4_bits, ipv4_in_prefix, ipv4_lpm_data, BackendKey, BackendVal, CtKey, CtVal, EndpointV4,
-    NodeCfg, PolicyAllowKey, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData, PolicyPortKey,
-    RemoteNode, ServiceKey, ServiceVal, CT_FLAG_HAIRPIN, DROP_PARSE, DROP_POLICY, DROP_REDIRECT,
-    DROP_SERVICE, DROP_TUNNEL, DROP_UNKNOWN_LOCAL, MAP_ABI_VERSION, MAX_BACKENDS,
-    POLICY_CIDR_ALLOW, POLICY_FLAG_EGRESS, POLICY_FLAG_INGRESS,
+    ipv4_bits, ipv4_in_prefix, ipv4_lpm_data, BackendKey, BackendVal, CtKey, CtVal, DropEvent,
+    EndpointV4, NodeCfg, PolicyAllowKey, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData,
+    PolicyPortKey, RemoteNode, ServiceKey, ServiceVal, CT_FLAG_HAIRPIN, DROP_MASQ, DROP_PARSE,
+    DROP_POLICY, DROP_REDIRECT, DROP_SERVICE, DROP_TUNNEL, DROP_UNKNOWN_LOCAL, EVENT_RING_BYTES,
+    MAP_ABI_VERSION, MASQ_CT_MAX, MAX_BACKENDS, POLICY_CIDR_ALLOW, POLICY_FLAG_EGRESS,
+    POLICY_FLAG_INGRESS,
 };
 
 const ETH_HDR_LEN: usize = 14;
@@ -85,6 +86,21 @@ static POLICY_PORT: HashMap<PolicyPortKey, u8> = HashMap::pinned(8192, 0);
 #[map]
 static POLICY_CT: LruHashMap<CtKey, PolicyCtVal> = LruHashMap::pinned(65536, 0);
 
+#[map]
+static POLICY_ALLOW: Array<u64> = Array::pinned(1, 0);
+
+#[map]
+static EVENTS: RingBuf = RingBuf::pinned(EVENT_RING_BYTES, 0);
+
+#[map]
+static MASQ_FWD: LruHashMap<CtKey, CtVal> = LruHashMap::pinned(MASQ_CT_MAX, 0);
+
+#[map]
+static MASQ_REV: LruHashMap<CtKey, CtVal> = LruHashMap::pinned(MASQ_CT_MAX, 0);
+
+#[map]
+static IFACE_ADDR: HashMap<u32, u32> = HashMap::pinned(64, 0);
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Scratch {
@@ -114,12 +130,18 @@ fn scratch() -> Result<*mut Scratch, u32> {
     SCRATCH.get_ptr_mut(0).ok_or(DROP_PARSE)
 }
 
+fn skb_ifindex(ctx: &TcContext) -> u32 {
+    let skb = ctx.as_ptr() as *const __sk_buff;
+    unsafe { (*skb).ifindex }
+}
+
 #[classifier]
 pub fn from_container(ctx: TcContext) -> i32 {
     match try_from_container(&ctx) {
         Ok(action) => action,
         Err(reason) => {
             bump_drop(reason);
+            emit_drop(&ctx, reason);
             TC_ACT_SHOT
         }
     }
@@ -131,6 +153,7 @@ pub fn to_container(ctx: TcContext) -> i32 {
         Ok(action) => action,
         Err(reason) => {
             bump_drop(reason);
+            emit_drop(&ctx, reason);
             TC_ACT_SHOT
         }
     }
@@ -142,6 +165,19 @@ pub fn from_overlay(ctx: TcContext) -> i32 {
         Ok(action) => action,
         Err(reason) => {
             bump_drop(reason);
+            emit_drop(&ctx, reason);
+            TC_ACT_SHOT
+        }
+    }
+}
+
+#[classifier]
+pub fn from_uplink(ctx: TcContext) -> i32 {
+    match try_from_uplink(&ctx) {
+        Ok(action) => action,
+        Err(reason) => {
+            bump_drop(reason);
+            emit_drop(&ctx, reason);
             TC_ACT_SHOT
         }
     }
@@ -223,6 +259,38 @@ fn forward_ipv4(ctx: &TcContext, allow_overlay: bool) -> Result<i32, u32> {
         }
     }
 
+    bump_pass();
+    Ok(TC_ACT_OK)
+}
+
+#[classifier]
+pub fn to_uplink(ctx: TcContext) -> i32 {
+    match try_to_uplink(&ctx) {
+        Ok(action) => action,
+        Err(reason) => {
+            bump_drop(reason);
+            emit_drop(&ctx, reason);
+            TC_ACT_SHOT
+        }
+    }
+}
+
+fn try_to_uplink(ctx: &TcContext) -> Result<i32, u32> {
+    let eth_proto = u16::from_be(load::<u16>(ctx, 12)?);
+    if eth_proto == ETH_P_IP {
+        maybe_masquerade(ctx)?;
+    }
+    bump_pass();
+    Ok(TC_ACT_OK)
+}
+
+fn try_from_uplink(ctx: &TcContext) -> Result<i32, u32> {
+    let eth_proto = u16::from_be(load::<u16>(ctx, 12)?);
+    if eth_proto != ETH_P_IP {
+        bump_pass();
+        return Ok(TC_ACT_OK);
+    }
+    reverse_masquerade(ctx)?;
     bump_pass();
     Ok(TC_ACT_OK)
 }
@@ -558,9 +626,12 @@ fn rewrite_ip(
     let new_be = new_ip.to_be();
     ctx.l3_csum_replace(IPV4_CSUM_OFF, old_be as u64, new_be as u64, 4)
         .map_err(|_| DROP_PARSE)?;
-    let csum_off = l4_csum_offset(proto);
-    if csum_off != 0 {
-        let _ = ctx.l4_csum_replace(csum_off, old_be as u64, new_be as u64, 4 | BPF_F_PSEUDO_HDR);
+    if proto != IPPROTO_ICMP {
+        let csum_off = l4_csum_offset(proto);
+        if csum_off != 0 {
+            let _ =
+                ctx.l4_csum_replace(csum_off, old_be as u64, new_be as u64, 4 | BPF_F_PSEUDO_HDR);
+        }
     }
     ctx.store(offset, &new_ip.to_be_bytes(), 0)
         .map_err(|_| DROP_PARSE)?;
@@ -691,6 +762,7 @@ fn enforce_policy(ctx: &TcContext, ingress: bool) -> Result<(), u32> {
     };
     if policy_match(ingress, owner, peer, port, proto) {
         remember_policy(scratch);
+        bump_policy_allow();
         return Ok(());
     }
     Err(DROP_POLICY)
@@ -788,6 +860,198 @@ fn remember_policy(scratch: *mut Scratch) {
     let _ = POLICY_CT.insert(unsafe { &(*scratch).ct_key }, &allowed, 0);
 }
 
+#[inline(never)]
+fn maybe_masquerade(ctx: &TcContext) -> Result<(), u32> {
+    let Some(cfg) = NODECFG.get(0) else {
+        return Ok(());
+    };
+    let masquerade = cfg.masquerade;
+    let gateway = cfg.gateway;
+    let cluster_network = cfg.cluster_network;
+    let cluster_prefix = cfg.cluster_prefix;
+    if masquerade == 0 || cluster_prefix == 0 {
+        return Ok(());
+    }
+    let ifindex = skb_ifindex(ctx);
+    let Some(snat_ptr) = (unsafe { IFACE_ADDR.get(&ifindex) }) else {
+        return Ok(());
+    };
+    let snat_ip = *snat_ptr;
+    if snat_ip == 0 {
+        return Ok(());
+    }
+    let proto = load::<u8>(ctx, ETH_HDR_LEN + 9)?;
+    if proto != IPPROTO_TCP && proto != IPPROTO_UDP && proto != IPPROTO_ICMP {
+        return Ok(());
+    }
+    let src = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_SRC_OFF)?);
+    let dest = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_DST_OFF)?);
+    if !ipv4_in_prefix(src, cluster_network, cluster_prefix) {
+        return Ok(());
+    }
+    if dest == snat_ip || dest == gateway {
+        return Ok(());
+    }
+    if ipv4_in_prefix(dest, cluster_network, cluster_prefix) {
+        return Ok(());
+    }
+    if dest & 0xf000_0000 == 0xe000_0000 || dest == 0xffff_ffff || dest & 0xff00_0000 == 0x7f00_0000
+    {
+        return Ok(());
+    }
+    let scratch = scratch()?;
+    parse_tuple(ctx, scratch)?;
+    if unsafe { (*scratch).pad } == 0 {
+        return Ok(());
+    }
+    fill_ct_key(scratch);
+    let masq_port = if let Some(ct) = unsafe { MASQ_FWD.get(&(*scratch).ct_key) } {
+        ct.xlate_port
+    } else {
+        alloc_masq_port(scratch, snat_ip)?
+    };
+    unsafe {
+        (*scratch).nat_old_ip = (*scratch).src;
+        (*scratch).nat_new_ip = snat_ip;
+        (*scratch).nat_old_port = (*scratch).sport;
+        (*scratch).nat_new_port = masq_port;
+    }
+    apply_nat(ctx, scratch, false)
+}
+
+#[inline(never)]
+fn alloc_masq_port(scratch: *mut Scratch, snat_ip: u32) -> Result<u16, u32> {
+    let src = unsafe { (*scratch).src };
+    let dst = unsafe { (*scratch).dst };
+    let sport = unsafe { (*scratch).sport };
+    let dport = unsafe { (*scratch).dport };
+    let proto = unsafe { (*scratch).proto };
+    let chosen = if masq_port_free(scratch, snat_ip, sport) {
+        sport
+    } else if proto == IPPROTO_ICMP {
+        return Err(DROP_MASQ);
+    } else if masq_port_free(scratch, snat_ip, masq_candidate(src, sport, dst, dport, 1)) {
+        masq_candidate(src, sport, dst, dport, 1)
+    } else if masq_port_free(scratch, snat_ip, masq_candidate(src, sport, dst, dport, 2)) {
+        masq_candidate(src, sport, dst, dport, 2)
+    } else if masq_port_free(scratch, snat_ip, masq_candidate(src, sport, dst, dport, 3)) {
+        masq_candidate(src, sport, dst, dport, 3)
+    } else {
+        return Err(DROP_MASQ);
+    };
+    insert_masq_ct(scratch, snat_ip, chosen);
+    Ok(chosen)
+}
+
+#[inline(never)]
+fn masq_candidate(src: u32, sport: u16, dst: u32, dport: u16, attempt: u32) -> u16 {
+    let mut hash = src ^ dst ^ ((sport as u32) << 16) ^ (dport as u32) ^ attempt;
+    hash ^= hash >> 16;
+    32768 + (hash % 28232) as u16
+}
+
+#[inline(never)]
+fn masq_port_free(scratch: *mut Scratch, snat_ip: u32, masq_port: u16) -> bool {
+    let key = CtKey {
+        src: unsafe { (*scratch).dst },
+        dst: snat_ip,
+        sport: unsafe { (*scratch).dport },
+        dport: masq_port,
+        proto: unsafe { (*scratch).proto },
+        pad: 0,
+    };
+    match unsafe { MASQ_REV.get(&key) } {
+        Some(ct) => unsafe { ct.client_ip == (*scratch).src && ct.client_port == (*scratch).sport },
+        None => true,
+    }
+}
+
+#[inline(never)]
+fn insert_masq_ct(scratch: *mut Scratch, snat_ip: u32, masq_port: u16) {
+    unsafe {
+        (*scratch).ct_val.xlate_ip = snat_ip;
+        (*scratch).ct_val.client_ip = (*scratch).src;
+        (*scratch).ct_val.xlate_port = masq_port;
+        (*scratch).ct_val.client_port = (*scratch).sport;
+        (*scratch).ct_val.flags = 0;
+        (*scratch).ct_val.pad = 0;
+        fill_ct_key(scratch);
+    }
+    let _ = MASQ_FWD.insert(
+        unsafe { &(*scratch).ct_key },
+        unsafe { &(*scratch).ct_val },
+        0,
+    );
+    unsafe {
+        (*scratch).ct_key.src = (*scratch).dst;
+        (*scratch).ct_key.dst = snat_ip;
+        (*scratch).ct_key.sport = (*scratch).dport;
+        (*scratch).ct_key.dport = masq_port;
+        (*scratch).ct_key.proto = (*scratch).proto;
+        (*scratch).ct_key.pad = 0;
+        (*scratch).ct_val.xlate_ip = (*scratch).src;
+        (*scratch).ct_val.client_ip = (*scratch).src;
+        (*scratch).ct_val.xlate_port = (*scratch).sport;
+        (*scratch).ct_val.client_port = (*scratch).sport;
+        (*scratch).ct_val.flags = 0;
+        (*scratch).ct_val.pad = 0;
+    }
+    let _ = MASQ_REV.insert(
+        unsafe { &(*scratch).ct_key },
+        unsafe { &(*scratch).ct_val },
+        0,
+    );
+}
+
+#[inline(never)]
+fn reverse_masquerade(ctx: &TcContext) -> Result<(), u32> {
+    let Some(cfg) = NODECFG.get(0) else {
+        return Ok(());
+    };
+    let masquerade = cfg.masquerade;
+    if masquerade == 0 {
+        return Ok(());
+    }
+    let ifindex = skb_ifindex(ctx);
+    let Some(snat_ptr) = (unsafe { IFACE_ADDR.get(&ifindex) }) else {
+        return Ok(());
+    };
+    let snat_ip = *snat_ptr;
+    if snat_ip == 0 {
+        return Ok(());
+    }
+    let dest = ipv4_bits(load::<[u8; 4]>(ctx, IPV4_DST_OFF)?);
+    if dest != snat_ip {
+        return Ok(());
+    }
+    let proto = load::<u8>(ctx, ETH_HDR_LEN + 9)?;
+    if proto != IPPROTO_TCP && proto != IPPROTO_UDP && proto != IPPROTO_ICMP {
+        return Ok(());
+    }
+    let scratch = scratch()?;
+    parse_tuple(ctx, scratch)?;
+    if unsafe { (*scratch).pad } == 0 {
+        return Ok(());
+    }
+    if proto == IPPROTO_ICMP {
+        let icmp_type = load::<u8>(ctx, ETH_HDR_LEN + IPV4_HDR_LEN)?;
+        if icmp_type != ICMP_ECHO && icmp_type != ICMP_ECHOREPLY {
+            return Ok(());
+        }
+    }
+    fill_ct_key(scratch);
+    let Some(ct) = (unsafe { MASQ_REV.get(&(*scratch).ct_key) }) else {
+        return Ok(());
+    };
+    unsafe {
+        (*scratch).nat_old_ip = (*scratch).dst;
+        (*scratch).nat_new_ip = ct.xlate_ip;
+        (*scratch).nat_old_port = (*scratch).dport;
+        (*scratch).nat_new_port = ct.xlate_port;
+    }
+    apply_nat(ctx, scratch, true)
+}
+
 fn bump_pass() {
     if let Some(count) = PASS_COUNT.get_ptr_mut(0) {
         unsafe {
@@ -803,6 +1067,49 @@ fn bump_drop(reason: u32) {
             *count += 1;
         }
     }
+}
+
+fn bump_policy_allow() {
+    if let Some(count) = POLICY_ALLOW.get_ptr_mut(0) {
+        unsafe {
+            *count += 1;
+        }
+    }
+}
+
+#[inline(never)]
+fn emit_drop(ctx: &TcContext, reason: u32) {
+    let mut event = DropEvent {
+        src: 0,
+        dst: 0,
+        sport: 0,
+        dport: 0,
+        proto: 0,
+        reason: reason as u8,
+        pad: 0,
+    };
+    if let Ok(eth_proto) = load::<u16>(ctx, 12) {
+        if u16::from_be(eth_proto) == ETH_P_IP {
+            if let Ok(src) = load::<[u8; 4]>(ctx, IPV4_SRC_OFF) {
+                event.src = ipv4_bits(src);
+            }
+            if let Ok(dst) = load::<[u8; 4]>(ctx, IPV4_DST_OFF) {
+                event.dst = ipv4_bits(dst);
+            }
+            if let Ok(proto) = load::<u8>(ctx, ETH_HDR_LEN + 9) {
+                event.proto = proto;
+                if proto == IPPROTO_TCP || proto == IPPROTO_UDP {
+                    if let Ok(sport) = load::<u16>(ctx, ETH_HDR_LEN + IPV4_HDR_LEN) {
+                        event.sport = u16::from_be(sport);
+                    }
+                    if let Ok(dport) = load::<u16>(ctx, ETH_HDR_LEN + IPV4_HDR_LEN + 2) {
+                        event.dport = u16::from_be(dport);
+                    }
+                }
+            }
+        }
+    }
+    let _ = EVENTS.output(&event, 0);
 }
 
 #[panic_handler]

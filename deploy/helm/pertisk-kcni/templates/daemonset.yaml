@@ -68,6 +68,16 @@ spec:
                   key: PERTISK_CNI_CONF_DST
             - name: PERTISK_HEALTH_ADDR
               value: "0.0.0.0:{{ .Values.prometheus.port }}"
+            - name: PERTISK_CLUSTER_CIDR
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_CLUSTER_CIDR
+            - name: PERTISK_MASQUERADE
+              valueFrom:
+                configMapKeyRef:
+                  name: pertisk-kcni-config
+                  key: PERTISK_MASQUERADE
             {{- if ne (int .Values.config.mtu) 0 }}
             - name: PERTISK_MTU
               value: {{ .Values.config.mtu | quote }}

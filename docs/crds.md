@@ -1,0 +1,32 @@
+# CRDs
+
+Phase 12 publishes `kcni.pertisk.io/v1alpha1`.
+
+## Install order
+
+1. Apply CRDs from `deploy/crds/` (Helm also installs the chart `crds/` directory on first install).
+2. Create `KcniCluster/default`.
+3. Install or upgrade the DaemonSet.
+
+Helm does not upgrade files in `crds/`. When a schema changes, apply `deploy/crds/` before `helm upgrade`.
+
+ConfigMap fallback: `helm install --skip-crds --set crds.createCluster=false`. The agent uses ConfigMap and `Node.spec.podCIDR` when `KcniCluster` is absent.
+
+## Wave 1
+
+| Kind | Short name | Role |
+| --- | --- | --- |
+| `KcniCluster` | `kc` | Cluster datapath config |
+| `KcniNode` | `kn` | Per-node datapath and IPAM status |
+| `KcniEndpoint` | `ke` | Per-pod IP, MAC, identity, policy mode |
+
+Agents read `KcniCluster.spec` and write node and endpoint status. They do not edit cluster spec. One agent (the lexicographically first node name) writes `KcniCluster.status`.
+
+Invalid spec sets `ConfigAccepted=False` and leaves the last good datapath config in place. `routingMode: Native`, IPv6, VXLAN, and L2 announcements stay rejected until those datapaths ship.
+
+Inspect:
+
+```bash
+kubectl get kc,kn
+kubectl get ke -A
+```
