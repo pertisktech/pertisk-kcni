@@ -1,8 +1,10 @@
 VERSION ?= 0.1.0
 IMAGE ?= registry.tools.thaidevops.co/pertisk-kcni
 DOCKER_BUILDER ?= pertisk-kcni-builder
+PLATFORM ?=
+IMAGE_PLATFORM_ARGS = $(if $(PLATFORM),--platform $(PLATFORM),)
 
-.PHONY: build test build-ebpf image image-push kind-up kind-down fmt clippy lab-netns helm-lint lab-kind-helm lab-kind-hardening lab-kind-dual lab-kind-l2
+.PHONY: build test build-ebpf image image-test image-push helm-package helm-publish kind-up kind-down fmt clippy lab-netns helm-lint lab-kind-helm lab-kind-hardening lab-kind-dual lab-kind-l2
 
 build:
 	cargo build --workspace --exclude pertisk-ebpf
@@ -26,10 +28,20 @@ build-ebpf:
 		--manifest-path crates/pertisk-ebpf/Cargo.toml
 
 image:
-	docker build -f docker/Dockerfile -t $(IMAGE):$(VERSION) -t $(IMAGE):dev .
+	docker build $(IMAGE_PLATFORM_ARGS) -f Dockerfile -t $(IMAGE):$(VERSION) -t $(IMAGE):dev .
+
+image-test: image
+	docker run --rm --entrypoint /usr/bin/pertisk-agent $(IMAGE):$(VERSION) --version
+	docker run --rm --entrypoint /usr/bin/pertiskctl $(IMAGE):$(VERSION) --version
 
 image-push:
-	docker push $(IMAGE):$(VERSION)
+	VERSION=$(VERSION) IMAGE=$(IMAGE) PLATFORM=$(if $(PLATFORM),$(PLATFORM),linux/amd64) ./build/push-image.sh
+
+helm-package:
+	VERSION=$(VERSION) PACKAGE_ONLY=1 ./build/publish-helm-kcni.sh
+
+helm-publish:
+	VERSION=$(VERSION) ./build/publish-helm-kcni.sh
 
 kind-up:
 	kind create cluster --config deploy/kind/kind.yaml
@@ -59,6 +71,15 @@ helm-lint:
 		--set k8sServiceHost=pertisk-kcni-control-plane \
 		--set prometheus.enabled=true \
 		--set prometheus.serviceMonitor.enabled=true | grep -q 'kind: ServiceMonitor'
+	helm template pertisk-kcni deploy/helm/pertisk-kcni \
+		--namespace kube-system \
+		--set kubeProxyReplacement=true \
+		--set k8sServiceHost=pertisk-kcni-control-plane \
+		--set imagePullSecrets[0].name=pertisk-registry | grep -q 'name: pertisk-registry'
+	helm template pertisk-kcni deploy/helm/pertisk-kcni \
+		--namespace kube-system \
+		--set kubeProxyReplacement=true \
+		--set k8sServiceHost=pertisk-kcni-control-plane | grep -q 'registry.tools.thaidevops.co/pertisk-kcni:0.1.0'
 	if helm template pertisk-kcni deploy/helm/pertisk-kcni \
 		--namespace kube-system \
 		--set kubeProxyReplacement=true >/dev/null; then \

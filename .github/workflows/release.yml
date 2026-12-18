@@ -1,0 +1,81 @@
+# Publish the runtime image and Helm chart on a version tag or manual dispatch.
+# Secrets stay in GitHub Actions, not in git.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+      - "*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without a leading v
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: registry.tools.thaidevops.co/pertisk-kcni
+  REGISTRY: registry.tools.thaidevops.co
+  HELM_CHART_REPO_URL: https://charts.tools.thaidevops.co
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF#refs/tags/}"
+          fi
+          VERSION="${VERSION#v}"
+          test -n "$VERSION"
+          echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to container registry
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+          HARBOR_USERNAME: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          USERNAME="${REGISTRY_USER:-${HARBOR_USERNAME:-}}"
+          PASSWORD="${REGISTRY_PASSWORD:-${HARBOR_PASSWORD:-}}"
+          test -n "$USERNAME" || { echo "REGISTRY_USER or HARBOR_USERNAME secret is empty" >&2; exit 1; }
+          test -n "$PASSWORD" || { echo "REGISTRY_PASSWORD or HARBOR_PASSWORD secret is empty" >&2; exit 1; }
+          echo "$PASSWORD" | docker login "$REGISTRY" -u "$USERNAME" --password-stdin
+
+      - name: Build and push image
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          VERSION="$VERSION" IMAGE="$IMAGE" PLATFORM=linux/amd64 PUSH_LATEST=1 ./build/push-image.sh
+          docker pull "${IMAGE}:${VERSION}"
+          docker run --rm --entrypoint /usr/bin/pertisk-agent "${IMAGE}:${VERSION}" --version
+
+      - uses: azure/setup-helm@v4
+
+      - name: Package and upload Helm chart
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          HELM_CHART_REPO_URL: ${{ env.HELM_CHART_REPO_URL }}
+          HELM_CHART_TOKEN: ${{ secrets.HELM_CHART_TOKEN }}
+          HELM_USER: ${{ secrets.HELM_USER }}
+          HELM_PASSWORD: ${{ secrets.HELM_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x build/publish-helm-kcni.sh
+          ./build/publish-helm-kcni.sh
+          curl -fsS "${HELM_CHART_REPO_URL}/index.yaml" | grep -q "pertisk-kcni:"

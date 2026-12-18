@@ -39,6 +39,15 @@ jobs:
             --set k8sServiceHost=pertisk-kcni-control-plane \
             --set prometheus.enabled=true \
             --set prometheus.serviceMonitor.enabled=true | grep -q 'kind: ServiceMonitor'
+          helm template pertisk-kcni deploy/helm/pertisk-kcni \
+            --namespace kube-system \
+            --set kubeProxyReplacement=true \
+            --set k8sServiceHost=pertisk-kcni-control-plane \
+            --set imagePullSecrets[0].name=pertisk-registry | grep -q 'name: pertisk-registry'
+          helm template pertisk-kcni deploy/helm/pertisk-kcni \
+            --namespace kube-system \
+            --set kubeProxyReplacement=true \
+            --set k8sServiceHost=pertisk-kcni-control-plane | grep -q 'registry.tools.thaidevops.co/pertisk-kcni:0.1.0'
           if helm template pertisk-kcni deploy/helm/pertisk-kcni \
             --namespace kube-system \
             --set kubeProxyReplacement=true >/dev/null; then
@@ -74,3 +83,14 @@ jobs:
         run: |
           cargo +nightly build -Z build-std=core --release --target bpfel-unknown-none \
             --manifest-path crates/pertisk-ebpf/Cargo.toml
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build runtime image
+        run: docker build -f Dockerfile -t pertisk-kcni:ci .
+      - name: Check agent version
+        run: |
+          docker run --rm --entrypoint /usr/bin/pertisk-agent pertisk-kcni:ci --version
+          docker run --rm --entrypoint /usr/bin/pertiskctl pertisk-kcni:ci --version

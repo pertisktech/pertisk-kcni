@@ -281,7 +281,7 @@ helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
   --values my-values.yaml
 ```
 
-The published chart pulls `registry.tools.thaidevops.co/pertisk-kcni`. Image and chart publish steps are in [phase-15-release.md](./phase-15-release.md).
+The published chart pulls `registry.tools.thaidevops.co/pertisk-kcni`. If the registry requires pull auth, set `imagePullSecrets`. Image and chart publish steps are in [docs/release.md](../docs/release.md) and [phase-15-release.md](./phase-15-release.md).
 
 Wait for rollout:
 

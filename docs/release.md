@@ -1,0 +1,79 @@
+# Image and chart publish
+
+Published artifacts:
+
+| Artifact | Location |
+| --- | --- |
+| Container image | `registry.tools.thaidevops.co/pertisk-kcni:<version>` |
+| Helm chart | `pertisk/pertisk-kcni` from `https://charts.tools.thaidevops.co` |
+
+The runtime image is Linux. The first published platform is `linux/amd64`. Add `linux/arm64` when a lab needs it. macOS builds the same Dockerfile through Docker.
+
+The image runs as root. The agent must enter host netns, pin programs on bpffs, and install `pertisk-cni` on the node.
+
+Empty `image.tag` in chart values uses `Chart.appVersion`. Keep the image tag, chart `version`, and `appVersion` on the same release number.
+
+## Auth
+
+Do not commit registry or chart-repo passwords. Pass them as environment variables.
+
+```bash
+echo "$REGISTRY_PASSWORD" | docker login registry.tools.thaidevops.co \
+  -u "$REGISTRY_USER" --password-stdin
+```
+
+Helm chart upload uses `HELM_CHART_TOKEN`, or `HELM_USER` plus `HELM_PASSWORD`. Registry login also accepts `HARBOR_USERNAME` and `HARBOR_PASSWORD`.
+
+If a cluster cannot pull anonymously, create a pull secret and set:
+
+```yaml
+imagePullSecrets:
+  - name: pertisk-registry
+```
+
+## Build and push
+
+```bash
+make image
+make image-test
+
+VERSION=0.1.0 make image-push
+```
+
+`make image` builds the native Docker platform so a local kind lab can load the image. `make image-push` builds `linux/amd64`, loads it into the local engine, then `docker push`. That avoids BuildKit `--push`, which has returned `digest_invalid` on this registry.
+
+Record the printed image digest in the release notes.
+
+## Package and upload the chart
+
+```bash
+VERSION=0.1.0 make helm-package
+VERSION=0.1.0 make helm-publish
+```
+
+`make helm-package` lints, templates, and writes `dist/pertisk-kcni-<version>.tgz`. `make helm-publish` uploads that package. Unauthenticated `POST /api/charts` must fail.
+
+Confirm:
+
+```bash
+curl -fsS https://charts.tools.thaidevops.co/index.yaml | grep pertisk-kcni
+```
+
+## Install from the published chart
+
+```bash
+helm repo add pertisk https://charts.tools.thaidevops.co
+helm repo update
+
+helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
+  --namespace kube-system \
+  --version 0.1.0 \
+  --set k8sServiceHost=<api-host> \
+  --set k8sServicePort=6443
+```
+
+kind labs still build a local tag and `kind load` it. See the local Helm path in the README.
+
+## CI
+
+CI builds the runtime image on Linux and checks `pertisk-agent --version`. A version tag or the Release workflow logs in, pushes the image, packages the chart, and uploads it. A failed push or upload fails the job.

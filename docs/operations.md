@@ -2,7 +2,7 @@
 
 ## Privilege and mounts
 
-The DaemonSet is privileged with hostNetwork. Each mount exists for a reason:
+The DaemonSet is privileged with hostNetwork and runs as root. The agent needs host netns, bpffs, and the node CNI paths. Each mount exists for a reason:
 
 | Mount | Why |
 | --- | --- |

@@ -25,6 +25,10 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       priorityClassName: {{ .Values.agent.priorityClassName | quote }}
       serviceAccountName: {{ include "pertisk-kcni.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       nodeSelector:
         {{- toYaml .Values.agent.nodeSelector | nindent 8 }}
       tolerations:

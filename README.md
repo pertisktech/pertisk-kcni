@@ -4,9 +4,9 @@ Lightweight Kubernetes CNI in Rust with an Aya eBPF data plane.
 
 ## Status
 
-Phases 0–10 are in place: CNI plumbing, pinned eBPF maps, same-node redirect, Geneve overlay forwarding, Helm install on a two-node kind cluster, ClusterIP without kube-proxy, Kubernetes NetworkPolicy, observability (`/metrics`, drop samples, `pertiskctl`), and hardening (CNI 1.1 STATUS/GC, upgrade runbook, leak/soak, performance baseline). Phase 11 starts with Pod egress masquerade. Phase 12 Wave 1 publishes `KcniCluster`, `KcniNode`, and `KcniEndpoint`, with ConfigMap fallback when the cluster CRD is absent. Wave 2 adds `KcniNetworkPolicy` and `KcniClusterwideNetworkPolicy`. Phase 13 adds dual-stack Pod and Service networking when `ipv6.enabled` is set.
+Phases 0–10 are in place: CNI plumbing, pinned eBPF maps, same-node redirect, Geneve overlay forwarding, Helm install on a two-node kind cluster, ClusterIP without kube-proxy, Kubernetes NetworkPolicy, observability (`/metrics`, drop samples, `pertiskctl`), and hardening (CNI 1.1 STATUS/GC, upgrade runbook, leak/soak, performance baseline). Phase 11 starts with Pod egress masquerade. Phase 12 Wave 1 publishes `KcniCluster`, `KcniNode`, and `KcniEndpoint`, with ConfigMap fallback when the cluster CRD is absent. Wave 2 adds `KcniNetworkPolicy` and `KcniClusterwideNetworkPolicy`. Phase 13 adds dual-stack Pod and Service networking when `ipv6.enabled` is set. Phase 14 allocates LoadBalancer VIPs and announces them on L2.
 
-See [tasks/README.md](tasks/README.md), [docs/architecture.md](docs/architecture.md), [docs/crds.md](docs/crds.md), [docs/egress.md](docs/egress.md), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/upgrade.md](docs/upgrade.md), [docs/operations.md](docs/operations.md), and [docs/performance.md](docs/performance.md).
+See [tasks/README.md](tasks/README.md), [docs/architecture.md](docs/architecture.md), [docs/crds.md](docs/crds.md), [docs/egress.md](docs/egress.md), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/upgrade.md](docs/upgrade.md), [docs/operations.md](docs/operations.md), [docs/performance.md](docs/performance.md), and [docs/release.md](docs/release.md).
 
 ## Prerequisites
 
@@ -35,6 +35,7 @@ make build
 make test
 make build-ebpf
 make image
+make image-test
 make helm-lint
 ```
 
@@ -42,7 +43,7 @@ make helm-lint
 
 ```bash
 kind create cluster --config deploy/kind/kind.yaml
-docker build -f docker/Dockerfile -t pertisk-kcni:dev .
+docker build -t pertisk-kcni:dev .
 kind load docker-image pertisk-kcni:dev
 CP_IP="$(docker exec pertisk-kcni-control-plane hostname -I | awk '{print $1}')"
 helm upgrade --install pertisk-kcni deploy/helm/pertisk-kcni \
@@ -68,6 +69,21 @@ sudo PERTISK_SOCKET=/tmp/pertisk-kcni.sock \
      PERTISK_STATE_DIR=/tmp/pertisk-kcni \
      ./target/debug/pertisk-agent serve
 ```
+
+## Published install
+
+```bash
+helm repo add pertisk https://charts.tools.thaidevops.co
+helm repo update
+
+helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
+  --namespace kube-system \
+  --version 0.1.0 \
+  --set k8sServiceHost=<api-host> \
+  --set k8sServicePort=6443
+```
+
+The published chart pulls `registry.tools.thaidevops.co/pertisk-kcni`. If the registry requires pull auth, set `imagePullSecrets`. Publish steps and env vars are in [docs/release.md](docs/release.md).
 
 ## Publish targets
 

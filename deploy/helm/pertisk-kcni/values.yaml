@@ -3,6 +3,8 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 
+imagePullSecrets: []
+
 k8sServiceHost: ""
 k8sServicePort: "6443"
 

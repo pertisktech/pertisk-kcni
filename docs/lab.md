@@ -41,6 +41,7 @@ make build
 make test
 make build-ebpf          # Docker on macOS
 make image
+make image-test
 make lab-netns           # Linux + root
 make helm-lint
 ./scripts/lab-kind-helm.sh
