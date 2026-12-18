@@ -101,7 +101,7 @@ async fn reconcile(client: &Client, state: &SharedState) -> Result<()> {
         }
     }
     save_announced(&state_dir, &held)?;
-    release_stale_leases(client, &wanted_leases).await?;
+    release_stale_leases(client, &wanted_leases, &local).await?;
     Ok(())
 }
 
@@ -349,7 +349,7 @@ fn save_announced(state_dir: &std::path::Path, held: &BTreeSet<(String, IpAddr)>
     Ok(())
 }
 
-async fn release_stale_leases(client: &Client, wanted: &HashSet<String>) -> Result<()> {
+async fn release_stale_leases(client: &Client, wanted: &HashSet<String>, local: &str) -> Result<()> {
     let leases = client
         .get(&format!(
             "/apis/coordination.k8s.io/v1/namespaces/{LEASE_NS}/leases"
@@ -365,6 +365,15 @@ async fn release_stale_leases(client: &Client, wanted: &HashSet<String>) -> Resu
             .and_then(|v| v.as_str())
             .unwrap_or_default();
         if !name.starts_with("kcni-l2-") || wanted.contains(name) {
+            continue;
+        }
+        // A node that is excluded by nodeSelector must not delete another
+        // node's VIP lease. Only the current holder releases a stale lease.
+        let holder = lease
+            .pointer("/spec/holderIdentity")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if holder != local {
             continue;
         }
         let _ = client

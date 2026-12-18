@@ -85,7 +85,7 @@ A Service is announced only when a policy selects it and `spec.loadBalancerClass
 
 - One Kubernetes Lease per announced IP (or per Service IP family).
 - Lease name pattern: `kcni-l2-<namespace>-<service>-<family>`
-- Only nodes matching `nodeSelector` may hold the lease.
+- Only nodes matching `nodeSelector` may hold the lease. A node that does not match must not delete another node's Lease.
 - Lease holder answers ARP/NDP for that VIP with the chosen interface MAC.
 - On acquire: send gratuitous ARP (IPv4) or unsolicited Neighbor Advertisement (IPv6).
 - On node failure: lease expires, another node takes over and announces again.

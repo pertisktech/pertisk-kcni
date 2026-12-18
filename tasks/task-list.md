@@ -141,11 +141,11 @@ Design: [dual-stack-design.md](./dual-stack-design.md)
 
 ## Phase 14 — L2 LoadBalancer
 
-- [ ] NodePort / LoadBalancer datapath
-- [ ] `KcniLoadBalancerPool` VIP allocation
-- [ ] `KcniL2AnnouncementPolicy` plus per-VIP Lease
-- [ ] ARP for IPv4 VIP; NDP for IPv6 VIP after Phase 13
-- [ ] Leader failover and VIP release tests
+- [x] NodePort / LoadBalancer datapath
+- [x] `KcniLoadBalancerPool` VIP allocation
+- [x] `KcniL2AnnouncementPolicy` plus per-VIP Lease
+- [x] ARP for IPv4 VIP; NDP for IPv6 VIP after Phase 13
+- [x] Leader failover and VIP release tests
 
 File: [phase-14-l2-lb.md](./phase-14-l2-lb.md)  
 Design: [l2-lb-design.md](./l2-lb-design.md)
