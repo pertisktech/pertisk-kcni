@@ -17,7 +17,7 @@ MVP is IPv4, Geneve overlay, ClusterIP without kube-proxy, and Kubernetes Networ
 | `pertisk-agent` | Node agent: Unix socket, IPAM, netlink, later Aya loader |
 | `pertisk-cni` | Short-lived CNI binary |
 | `pertiskctl` | CLI |
-| `pertisk-api` | `kcni.pertisk.io/v1alpha1` types and validation |
+| `pertisk-api` | `kcni.pertisk.tech/v1alpha1` types and validation |
 
 ## Runtime paths
 

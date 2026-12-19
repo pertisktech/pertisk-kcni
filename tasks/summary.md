@@ -55,7 +55,7 @@ kubelet
 | Node agent | `pertisk-agent` | DaemonSet, IPAM, watch, policy, Service, reconcile, metrics, CRD status |
 | eBPF programs | `pertisk-ebpf` | `no_std` TC classifiers, later cgroup connect/sendmsg |
 | Shared ABI | `pertisk-common` | `#[repr(C)]` map keys/values used by kernel and userspace |
-| API types | `pertisk-api` | `kcni.pertisk.io/v1alpha1` CRD types |
+| API types | `pertisk-api` | `kcni.pertisk.tech/v1alpha1` CRD types |
 | CLI | `pertiskctl` | endpoints, maps, flows, policy, health |
 
 MVP datapath:
@@ -78,7 +78,7 @@ Committed after MVP:
 
 - Dual-stack IPv4/IPv6 for Pods and Services — [dual-stack-design.md](./dual-stack-design.md)
 - LoadBalancer VIPs announced on L2 (ARP/NDP) — [l2-lb-design.md](./l2-lb-design.md)
-- CRDs at `kcni.pertisk.io` — [crd-design.md](./crd-design.md)
+- CRDs at `kcni.pertisk.tech` — [crd-design.md](./crd-design.md)
 
 MVP still boots IPv4-only from ConfigMap, node `podCIDR`, and standard NetworkPolicy.
 

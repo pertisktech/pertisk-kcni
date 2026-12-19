@@ -36,7 +36,7 @@ Two supported sources for `status.loadBalancer.ingress`:
 Built-in pool example:
 
 ```yaml
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniLoadBalancerPool
 metadata:
   name: lan
@@ -55,7 +55,7 @@ Optional integration with `pertisk-floating-lb` stays a later note if that proje
 ## Announcement policy
 
 ```yaml
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniL2AnnouncementPolicy
 metadata:
   name: lan
@@ -79,7 +79,7 @@ spec:
 | `loadBalancerIPs` | Announce `status.loadBalancer.ingress` |
 | `externalIPs` | Announce `spec.externalIPs` |
 
-A Service is announced only when a policy selects it and `spec.loadBalancerClass` is empty or `kcni.pertisk.io/l2`.
+A Service is announced only when a policy selects it and `spec.loadBalancerClass` is empty or `kcni.pertisk.tech/l2`.
 
 ## Leader election
 

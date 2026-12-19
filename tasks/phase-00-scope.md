@@ -25,7 +25,7 @@ Lock product shape, constraints, and crate layout before implementation.
 - [x] Choose overlay device name and MTU rule (underlay MTU minus encap overhead)
 - [x] Choose IPAM source of truth: node `podCIDR` in cluster mode; static pool in the Phase 2 lab
 - [x] Decide whether `pertisk-cni` talks to the agent over Unix socket (recommended) or does netlink itself
-- [x] Confirm CRD API group `kcni.pertisk.io` and Wave 1 kinds from [crd-design.md](./crd-design.md)
+- [x] Confirm CRD API group `kcni.pertisk.tech` and Wave 1 kinds from [crd-design.md](./crd-design.md)
 - [x] Confirm MVP boots without CRDs (ConfigMap + node `podCIDR` + NetworkPolicy)
 - [x] Confirm Helm is the supported install path; design is [helm-design.md](./helm-design.md)
 - [x] Confirm image registry `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`

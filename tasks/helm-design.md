@@ -245,7 +245,7 @@ MVP ClusterRole:
 - get/list/watch Nodes, Pods, Namespaces
 - Phase 7: Services, EndpointSlices
 - Phase 8: NetworkPolicies
-- Phase 12: `kcni.pertisk.io` status kinds
+- Phase 12: `kcni.pertisk.tech` status kinds
 - Phase 14: Leases, Service status updates for LoadBalancer IPAM
 
 The agent ServiceAccount is bound cluster-wide. The operator gets a separate ServiceAccount when enabled.

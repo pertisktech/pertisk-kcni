@@ -1,5 +1,5 @@
 {{- if .Values.crds.createCluster }}
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniCluster
 metadata:
   name: default

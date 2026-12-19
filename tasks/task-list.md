@@ -120,7 +120,7 @@ File: [phase-11-later.md](./phase-11-later.md)
 
 ## Phase 12 — CRDs
 
-- [x] Generate `kcni.pertisk.io/v1alpha1` CRDs
+- [x] Generate `kcni.pertisk.tech/v1alpha1` CRDs
 - [x] Wave 1: `KcniCluster`, `KcniNode`, `KcniEndpoint`
 - [x] ConfigMap fallback when `KcniCluster` is absent
 - [x] Wave 2: `KcniNetworkPolicy` and `KcniClusterwideNetworkPolicy`

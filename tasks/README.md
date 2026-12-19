@@ -7,7 +7,7 @@ Start here:
 1. [Summary](./summary.md) — feasibility, architecture, precedents, MVP scope
 2. [Phase plan](./phase-plan.md) — ordered phases, exit criteria, dependency order
 3. [Master task list](./task-list.md) — flat checklist across all phases
-4. [CRD design](./crd-design.md) — `kcni.pertisk.io` kinds, waves, and rules
+4. [CRD design](./crd-design.md) — `kcni.pertisk.tech` kinds, waves, and rules
 5. [Dual-stack design](./dual-stack-design.md) — IPv4/IPv6 Pods and Services
 6. [L2 LoadBalancer design](./l2-lb-design.md) — announce LoadBalancer IPs with ARP/NDP
 7. [Helm install design](./helm-design.md) — chart layout, values, install, upgrade, uninstall

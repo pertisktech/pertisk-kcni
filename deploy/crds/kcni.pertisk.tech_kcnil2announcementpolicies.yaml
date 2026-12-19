@@ -1,64 +1,53 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: kcninodes.kcni.pertisk.io
+  name: kcnil2announcementpolicies.kcni.pertisk.tech
 spec:
-  group: kcni.pertisk.io
+  group: kcni.pertisk.tech
   scope: Cluster
   names:
-    plural: kcninodes
-    singular: kcninode
-    kind: KcniNode
-    shortNames: ["kn"]
+    plural: kcnil2announcementpolicies
+    singular: kcnil2announcementpolicy
+    kind: KcniL2AnnouncementPolicy
+    shortNames: ["kl2"]
   versions:
     - name: v1alpha1
       served: true
       storage: true
-      subresources:
-        status: {}
       additionalPrinterColumns:
-        - name: PodCIDR
-          type: string
-          jsonPath: .status.podCIDR
-        - name: Ready
+        - name: LoadBalancerIPs
           type: boolean
-          jsonPath: .status.programsAttached
+          jsonPath: .spec.loadBalancerIPs
         - name: Age
           type: date
           jsonPath: .metadata.creationTimestamp
       schema:
         openAPIV3Schema:
           type: object
+          required: ["spec"]
           properties:
             spec:
               type: object
               properties:
-                mtu:
-                  type: integer
-                  nullable: true
+                serviceSelector:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                nodeSelector:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                interfaces:
+                  type: array
+                  items:
+                    type: string
+                loadBalancerIPs:
+                  type: boolean
+                  default: true
+                externalIPs:
+                  type: boolean
+                  default: false
             status:
               type: object
               properties:
-                podCIDR:
-                  type: string
-                podCIDRs:
-                  type: array
-                  items:
-                    type: string
-                internalIP:
-                  type: string
-                internalIPs:
-                  type: array
-                  items:
-                    type: string
-                overlayIP:
-                  type: string
-                endpointCount:
-                  type: integer
-                programsAttached:
-                  type: boolean
-                observedGeneration:
-                  type: integer
                 conditions:
                   type: array
                   items:

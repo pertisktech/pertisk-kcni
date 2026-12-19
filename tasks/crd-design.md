@@ -1,7 +1,7 @@
 # CRD design
 
 **Status:** Wave 1 and Wave 2 implemented. Remaining waves are [phase-12-crds.md](./phase-12-crds.md).  
-**API group:** `kcni.pertisk.io`  
+**API group:** `kcni.pertisk.tech`  
 **First version:** `v1alpha1`
 
 Kubernetes CRDs are a supported control-plane API for `pertisk-kcni`. The datapath stays in eBPF. CRDs hold cluster intent and published status so operators can use `kubectl` instead of node-local files.
@@ -106,7 +106,7 @@ Do not create Wave 4 CRDs before the matching datapath exists.
 Singleton. Name must be `default`. A second object is rejected.
 
 ```yaml
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniCluster
 metadata:
   name: default
@@ -169,7 +169,7 @@ Agents read spec. They do not each write `KcniCluster.status`. One writer (opera
 Name equals the Kubernetes node name.
 
 ```yaml
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniNode
 metadata:
   name: kind-worker
@@ -198,7 +198,7 @@ The agent creates the object if missing, owns `status`, and deletes it when the 
 Namespaced. Name equals the Pod name. Owner reference points at the Pod so deletion follows the Pod.
 
 ```yaml
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniEndpoint
 metadata:
   name: web-7d9f8c
@@ -235,7 +235,7 @@ Wave 2. Use these when `NetworkPolicy` is not enough:
 Keep the rule shape close to `NetworkPolicy` so the compiler has one internal model:
 
 ```yaml
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniNetworkPolicy
 metadata:
   name: api-allow
@@ -277,7 +277,7 @@ Phase 14. Pool CIDRs may be IPv4, IPv6, or both. The L2 policy selects Services,
 Wave 3. Example:
 
 ```yaml
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniIPPool
 metadata:
   name: default
@@ -288,7 +288,7 @@ spec:
   namespaceSelector: {}
 ```
 
-Pods or namespaces select a non-default pool with annotation `kcni.pertisk.io/ip-pool`. Overlapping CIDRs are rejected. Until this kind exists, `Node.spec.podCIDR` remains the only allocator.
+Pods or namespaces select a non-default pool with annotation `kcni.pertisk.tech/ip-pool`. Overlapping CIDRs are rejected. Until this kind exists, `Node.spec.podCIDR` remains the only allocator.
 
 ## Identity
 
@@ -345,7 +345,7 @@ Webhook or CEL (when operator exists):
 ## Crate and manifest layout
 
 ```
-crates/pertisk-api/          # Rust types for kcni.pertisk.io/v1alpha1
+crates/pertisk-api/          # Rust types for kcni.pertisk.tech/v1alpha1
 deploy/crds/                 # generated CRD YAML
 deploy/manifests/            # default KcniCluster
 ```

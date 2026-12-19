@@ -118,7 +118,7 @@ Native routing (BGP), encryption, NodePort/LoadBalancer polish, operator, richer
 
 ### Phase 12 — CRD support
 
-Publish `kcni.pertisk.io/v1alpha1`. Wave 1 is `KcniCluster`, `KcniNode`, and `KcniEndpoint`. Wave 2 adds policy CRDs on top of `NetworkPolicy`. Design: [crd-design.md](./crd-design.md).
+Publish `kcni.pertisk.tech/v1alpha1`. Wave 1 is `KcniCluster`, `KcniNode`, and `KcniEndpoint`. Wave 2 adds policy CRDs on top of `NetworkPolicy`. Design: [crd-design.md](./crd-design.md).
 
 **Exit:** kubectl shows cluster, node, and endpoint status; agents apply `KcniCluster.spec`; ConfigMap-only install still works.
 

@@ -1,6 +1,6 @@
 # pertisk-kcni Helm chart
 
-Installs the `pertisk-kcni` CNI: a node agent DaemonSet, the `pertisk-cni` binary and conflist, RBAC, config, and the `kcni.pertisk.io` CRDs.
+Installs the `pertisk-kcni` CNI: a node agent DaemonSet, the `pertisk-cni` binary and conflist, RBAC, config, and the `kcni.pertisk.tech` CRDs.
 
 | | |
 | --- | --- |
@@ -149,7 +149,7 @@ The underlay stays IPv4. IPv6 masquerade is not implemented.
 Then create a pool and a policy:
 
 ```yaml
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniLoadBalancerPool
 metadata:
   name: lan
@@ -159,7 +159,7 @@ spec:
     - fd00:1::f0/124
   autoAssign: true
 ---
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniL2AnnouncementPolicy
 metadata:
   name: lan

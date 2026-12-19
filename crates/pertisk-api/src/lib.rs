@@ -1,11 +1,11 @@
-//! Typed `kcni.pertisk.io/v1alpha1` API objects.
+//! Typed `kcni.pertisk.tech/v1alpha1` API objects.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const GROUP: &str = "kcni.pertisk.io";
+pub const GROUP: &str = "kcni.pertisk.tech";
 pub const VERSION: &str = "v1alpha1";
 pub const CLUSTER_NAME: &str = "default";
 pub const CLUSTER_PLURAL: &str = "kcniclusters";
@@ -15,7 +15,7 @@ pub const NETWORK_POLICY_PLURAL: &str = "kcninetworkpolicies";
 pub const CLUSTERWIDE_NETWORK_POLICY_PLURAL: &str = "kcniclusterwidenetworkpolicies";
 pub const LOAD_BALANCER_POOL_PLURAL: &str = "kcniloadbalancerpools";
 pub const L2_ANNOUNCEMENT_POLICY_PLURAL: &str = "kcnil2announcementpolicies";
-pub const L2_LOAD_BALANCER_CLASS: &str = "kcni.pertisk.io/l2";
+pub const L2_LOAD_BALANCER_CLASS: &str = "kcni.pertisk.tech/l2";
 
 pub const IDENTITY_UNKNOWN: u32 = 0;
 pub const IDENTITY_HOST: u32 = 1;

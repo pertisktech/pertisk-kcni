@@ -89,7 +89,7 @@ CP_IP="$(docker exec "$CP" hostname -I | awk '{print $1}')"
 for crd in "$ROOT"/deploy/crds/*.yaml; do
   k apply -f - < "$crd"
 done
-kx wait --for=condition=Established crd/kcniclusters.kcni.pertisk.io crd/kcninodes.kcni.pertisk.io crd/kcniendpoints.kcni.pertisk.io crd/kcninetworkpolicies.kcni.pertisk.io crd/kcniclusterwidenetworkpolicies.kcni.pertisk.io crd/kcniloadbalancerpools.kcni.pertisk.io crd/kcnil2announcementpolicies.kcni.pertisk.io --timeout=60s
+kx wait --for=condition=Established crd/kcniclusters.kcni.pertisk.tech crd/kcninodes.kcni.pertisk.tech crd/kcniendpoints.kcni.pertisk.tech crd/kcninetworkpolicies.kcni.pertisk.tech crd/kcniclusterwidenetworkpolicies.kcni.pertisk.tech crd/kcniloadbalancerpools.kcni.pertisk.tech crd/kcnil2announcementpolicies.kcni.pertisk.tech --timeout=60s
 KUBECONFIG="$KUBECONFIG_FILE" helm upgrade --install pertisk-kcni "$ROOT/deploy/helm/pertisk-kcni" \
   --namespace kube-system \
   --values "$ROOT/deploy/helm/pertisk-kcni/values.kind.yaml" \
@@ -174,7 +174,7 @@ kx exec ping-a -- ping -c 2 -W 3 "$GW"
 kx exec ping-b -- ping -c 2 -W 3 "$GW"
 
 echo "== Wave 1 CRDs =="
-kx get crd kcniclusters.kcni.pertisk.io kcninodes.kcni.pertisk.io kcniendpoints.kcni.pertisk.io
+kx get crd kcniclusters.kcni.pertisk.tech kcninodes.kcni.pertisk.tech kcniendpoints.kcni.pertisk.tech
 kx get kc default
 wait_ok "KcniNode objects" bash -c "test \"\$(docker exec \"$CP\" kubectl --kubeconfig /etc/kubernetes/admin.conf get kn --no-headers | wc -l)\" -ge 2"
 KN="$(kx get kn -o json)"
@@ -636,7 +636,7 @@ wait_ok "observe deny removed" kx -n np-src exec stranger -- ping -c 1 -W 2 "$WE
 
 echo "== Wave 2 policy CRDs =="
 k apply -f - <<EOF
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniNetworkPolicy
 metadata:
   name: web-ingress
@@ -650,7 +650,7 @@ EOF
 wait_fail "knp default deny stranger" kx -n np-src exec stranger -- ping -c 1 -W 1 "$WEB_IP"
 wait_fail "knp default deny frontend" kx -n np-dst exec frontend -- ping -c 1 -W 1 "$WEB_IP"
 k apply -f - <<EOF
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniNetworkPolicy
 metadata:
   name: web-ingress
@@ -684,7 +684,7 @@ kx -n np-dst delete networkpolicy web-deny --wait=true
 kx -n np-dst delete kcninetworkpolicy web-ingress --wait=true
 wait_ok "knp removed restores traffic" kx -n np-src exec stranger -- ping -c 1 -W 2 "$WEB_IP"
 k apply -f - <<EOF
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniClusterwideNetworkPolicy
 metadata:
   name: web-default-deny
@@ -703,7 +703,7 @@ k delete ns np-src np-dst --wait=true
 
 echo "== ConfigMap fallback without CRDs =="
 KUBECONFIG="$KUBECONFIG_FILE" helm uninstall pertisk-kcni --namespace kube-system --wait
-kx delete crd kcniclusters.kcni.pertisk.io kcninodes.kcni.pertisk.io kcniendpoints.kcni.pertisk.io kcninetworkpolicies.kcni.pertisk.io kcniclusterwidenetworkpolicies.kcni.pertisk.io --wait=true
+kx delete crd kcniclusters.kcni.pertisk.tech kcninodes.kcni.pertisk.tech kcniendpoints.kcni.pertisk.tech kcninetworkpolicies.kcni.pertisk.tech kcniclusterwidenetworkpolicies.kcni.pertisk.tech --wait=true
 KUBECONFIG="$KUBECONFIG_FILE" helm upgrade --install pertisk-kcni "$ROOT/deploy/helm/pertisk-kcni" \
   --namespace kube-system \
   --values "$ROOT/deploy/helm/pertisk-kcni/values.kind.yaml" \

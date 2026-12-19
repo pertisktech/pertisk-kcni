@@ -1,6 +1,6 @@
 # CRDs
 
-Phase 12 publishes `kcni.pertisk.io/v1alpha1`.
+Phase 12 publishes `kcni.pertisk.tech/v1alpha1`.
 
 ## Install order
 

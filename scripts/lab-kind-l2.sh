@@ -68,9 +68,9 @@ for crd in "$ROOT"/deploy/crds/*.yaml; do
   k apply -f - < "$crd"
 done
 kx wait --for=condition=Established \
-  crd/kcniclusters.kcni.pertisk.io \
-  crd/kcniloadbalancerpools.kcni.pertisk.io \
-  crd/kcnil2announcementpolicies.kcni.pertisk.io \
+  crd/kcniclusters.kcni.pertisk.tech \
+  crd/kcniloadbalancerpools.kcni.pertisk.tech \
+  crd/kcnil2announcementpolicies.kcni.pertisk.tech \
   --timeout=60s
 
 KUBECONFIG="$KUBECONFIG_FILE" helm upgrade --install pertisk-kcni "$ROOT/deploy/helm/pertisk-kcni" \
@@ -93,7 +93,7 @@ kx get kc default -o jsonpath='{.spec.l2Announcements}' | grep -q true
 kx taint nodes "$CP" node-role.kubernetes.io/control-plane:NoSchedule- >/dev/null || true
 
 k apply -f - <<EOF
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniLoadBalancerPool
 metadata:
   name: lan
@@ -102,7 +102,7 @@ spec:
     - "${POOL_CIDR}"
   autoAssign: true
 ---
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniL2AnnouncementPolicy
 metadata:
   name: lan
@@ -207,7 +207,7 @@ wait_ok "client reaches second VIP on the same port" bash -c "docker exec $CLIEN
 
 # Remote backends: announce on the control-plane while every web Pod runs on the worker.
 k apply -f - <<EOF
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniL2AnnouncementPolicy
 metadata:
   name: lan
@@ -285,7 +285,7 @@ kx delete svc hostweb --wait=true
 kx patch deploy web --type json -p '[{"op":"remove","path":"/spec/template/spec/nodeSelector"}]'
 kx rollout status deploy/web --timeout=180s
 k apply -f - <<EOF
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniL2AnnouncementPolicy
 metadata:
   name: lan
@@ -313,7 +313,7 @@ if [[ -z "$HOLDER" ]]; then
 fi
 
 k apply -f - <<EOF
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniL2AnnouncementPolicy
 metadata:
   name: lan
@@ -331,7 +331,7 @@ wait_ok "nodeSelector moves announcement to worker" bash -c "test \"\$(docker ex
 wait_ok "VIP still reachable with worker-only policy" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$VIP/ | grep -q pertisk-l2"
 
 k apply -f - <<EOF
-apiVersion: kcni.pertisk.io/v1alpha1
+apiVersion: kcni.pertisk.tech/v1alpha1
 kind: KcniL2AnnouncementPolicy
 metadata:
   name: lan

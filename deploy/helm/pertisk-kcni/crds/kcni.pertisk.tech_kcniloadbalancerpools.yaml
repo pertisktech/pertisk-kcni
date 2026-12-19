@@ -1,63 +1,49 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: kcniendpoints.kcni.pertisk.io
+  name: kcniloadbalancerpools.kcni.pertisk.tech
 spec:
-  group: kcni.pertisk.io
-  scope: Namespaced
+  group: kcni.pertisk.tech
+  scope: Cluster
   names:
-    plural: kcniendpoints
-    singular: kcniendpoint
-    kind: KcniEndpoint
-    shortNames: ["ke"]
+    plural: kcniloadbalancerpools
+    singular: kcniloadbalancerpool
+    kind: KcniLoadBalancerPool
+    shortNames: ["klbp"]
   versions:
     - name: v1alpha1
       served: true
       storage: true
-      subresources:
-        status: {}
       additionalPrinterColumns:
-        - name: IP
-          type: string
-          jsonPath: .status.podIP
-        - name: Node
-          type: string
-          jsonPath: .status.node
+        - name: AutoAssign
+          type: boolean
+          jsonPath: .spec.autoAssign
         - name: Age
           type: date
           jsonPath: .metadata.creationTimestamp
       schema:
         openAPIV3Schema:
           type: object
+          required: ["spec"]
           properties:
             spec:
               type: object
+              required: ["cidrs"]
+              properties:
+                cidrs:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                serviceSelector:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                autoAssign:
+                  type: boolean
+                  default: true
             status:
               type: object
               properties:
-                podIP:
-                  type: string
-                podIPs:
-                  type: array
-                  items:
-                    type: string
-                node:
-                  type: string
-                mac:
-                  type: string
-                hostIfName:
-                  type: string
-                identity:
-                  type: integer
-                policy:
-                  type: object
-                  properties:
-                    ingress:
-                      type: string
-                      enum: ["Disabled", "Enabled"]
-                    egress:
-                      type: string
-                      enum: ["Disabled", "Enabled"]
                 conditions:
                   type: array
                   items:

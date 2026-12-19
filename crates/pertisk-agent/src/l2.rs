@@ -349,7 +349,11 @@ fn save_announced(state_dir: &std::path::Path, held: &BTreeSet<(String, IpAddr)>
     Ok(())
 }
 
-async fn release_stale_leases(client: &Client, wanted: &HashSet<String>, local: &str) -> Result<()> {
+async fn release_stale_leases(
+    client: &Client,
+    wanted: &HashSet<String>,
+    local: &str,
+) -> Result<()> {
     let leases = client
         .get(&format!(
             "/apis/coordination.k8s.io/v1/namespaces/{LEASE_NS}/leases"

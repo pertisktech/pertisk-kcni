@@ -73,7 +73,7 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 ## Wave 3 — IP pools (optional)
 
 - [ ] Add `KcniIPPool` only if multi-pool IPAM is required
-- [ ] Annotation `kcni.pertisk.io/ip-pool` on Pod or Namespace
+- [ ] Annotation `kcni.pertisk.tech/ip-pool` on Pod or Namespace
 - [ ] Reject overlapping pool CIDRs
 - [ ] Default pool still works with no annotation
 
@@ -95,6 +95,6 @@ Typed Kubernetes API for config, status, and later policy or IPAM extensions.
 
 ## Exit checklist
 
-- [x] Wave 1 kinds are served at `kcni.pertisk.io/v1alpha1`
+- [x] Wave 1 kinds are served at `kcni.pertisk.tech/v1alpha1`
 - [x] Design doc matches the implemented fields
 - [x] `pertiskctl` or kubectl can answer “is this node’s datapath ready?” and “what IP did this Pod get?”
