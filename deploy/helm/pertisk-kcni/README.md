@@ -6,7 +6,7 @@ Installs the `pertisk-kcni` CNI: a node agent DaemonSet, the `pertisk-cni` binar
 | --- | --- |
 | Chart repo | `https://charts.tools.thaidevops.co` |
 | Chart | `pertisk/pertisk-kcni` |
-| Image | `registry.tools.thaidevops.co/pertisk-kcni:<appVersion>` |
+| Image | `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:<appVersion>` |
 | Namespace | `kube-system` |
 | Release name | `pertisk-kcni` |
 
@@ -68,7 +68,7 @@ helm upgrade --install pertisk-kcni deploy/helm/pertisk-kcni \
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `image.repository` | `registry.tools.thaidevops.co/pertisk-kcni` | Agent image |
+| `image.repository` | `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni` | Agent image |
 | `image.tag` | `""` | Empty uses `Chart.appVersion` |
 | `image.pullPolicy` | `IfNotPresent` | |
 | `imagePullSecrets` | `[]` | Pull secrets for the DaemonSet |

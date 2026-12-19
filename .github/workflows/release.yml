@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 env:
-  IMAGE: registry.tools.thaidevops.co/pertisk-kcni
+  IMAGE: registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni
   REGISTRY: registry.tools.thaidevops.co
   HELM_CHART_REPO_URL: https://charts.tools.thaidevops.co
 

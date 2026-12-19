@@ -31,7 +31,7 @@ Make userspace and eBPF builds reproducible on Linux, with a Docker path from ma
 - [x] Linux: document packages (`clang`/`llvm` only if required by bpf-linker, `libelf`, kernel headers, `bpftool`)
 - [x] macOS: Dockerfile that installs Rust nightly, bpf-linker, and builds `pertisk-ebpf`
 - [x] Makefile or `justfile` targets: `build`, `build-ebpf`, `test`, `kind-up`, `kind-down`
-- [x] Leave a `Dockerfile` stub or note so Phase 15 can publish `registry.tools.thaidevops.co/pertisk-kcni`
+- [x] Leave a `Dockerfile` stub or note so Phase 15 can publish `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`
 - [x] Confirm bpffs mount and `CONFIG_BPF`, `CONFIG_VETH` on the lab kernel; Geneve/VXLAN modules are checked in Phase 5
 - [x] Confirm the lab can run privileged containers (kind or VM)
 

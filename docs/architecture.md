@@ -90,7 +90,7 @@ DaemonSet runs privileged with hostNetwork. Required mounts: `/sys/fs/bpf`, `/op
 
 ## Registries
 
-- Image: `registry.tools.thaidevops.co/pertisk-kcni`
+- Image: `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`
 - Chart repo: `https://charts.tools.thaidevops.co`
 
 ## Out of scope for MVP

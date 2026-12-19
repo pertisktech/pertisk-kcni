@@ -71,7 +71,7 @@ Cluster install from Phase 6 uses Helm chart `deploy/helm/pertisk-kcni`. Design:
 
 Published artifacts (Phase 15):
 
-- Image: `registry.tools.thaidevops.co/pertisk-kcni`
+- Image: `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`
 - Chart: [https://charts.tools.thaidevops.co](https://charts.tools.thaidevops.co) (`pertisk/pertisk-kcni`)
 
 Committed after MVP:

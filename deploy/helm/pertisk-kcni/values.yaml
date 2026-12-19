@@ -1,5 +1,5 @@
 image:
-  repository: registry.tools.thaidevops.co/pertisk-kcni
+  repository: registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni
   tag: ""
   pullPolicy: IfNotPresent
 

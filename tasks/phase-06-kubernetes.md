@@ -17,7 +17,7 @@ Install as a cluster CNI through Helm. Automate IPAM from node CIDR, watches, an
 - [x] Keep ConfigMap as the MVP config source; CRD `KcniCluster` replaces it in Phase 12 with ConfigMap fallback
 - [x] kind config: disable default CNI; document kube-proxy still on until Phase 7
 - [x] Image build: multi-arch if needed (`amd64`, `arm64`)
-- [x] Default published image is `registry.tools.thaidevops.co/pertisk-kcni` (Phase 15)
+- [x] Default published image is `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni` (Phase 15)
 
 ## Helm chart (MVP)
 

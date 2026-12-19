@@ -3,9 +3,9 @@
 Build the runtime image, push it to the Pertisk registry, and publish the Helm chart.
 
 **Depends on:** Phase 1 for the first Dockerfile. First cluster-ready publish waits for the Phase 6 chart and agent image.  
-**Image:** `registry.tools.thaidevops.co/pertisk-kcni`  
+**Image:** `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`  
 **Chart repo:** [https://charts.tools.thaidevops.co](https://charts.tools.thaidevops.co)  
-**Exit:** `docker pull registry.tools.thaidevops.co/pertisk-kcni:<tag>` works; `helm search repo pertisk/pertisk-kcni` shows the published version; a cluster can install from that chart.
+**Exit:** `docker pull registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:<tag>` works; `helm search repo pertisk/pertisk-kcni` shows the published version; a cluster can install from that chart.
 
 Do not commit registry or chart-repo passwords. Pass them as environment variables.
 
@@ -13,7 +13,7 @@ Do not commit registry or chart-repo passwords. Pass them as environment variabl
 
 | Artifact | Location |
 | --- | --- |
-| Container image | `registry.tools.thaidevops.co/pertisk-kcni:<tag>` |
+| Container image | `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:<tag>` |
 | Helm chart | `pertisk/pertisk-kcni` from `https://charts.tools.thaidevops.co` |
 
 Image tags:
@@ -61,7 +61,7 @@ Env names used by other Pertisk publish scripts: `HELM_USER`, `HELM_PASSWORD`, o
 ## Image build and push
 
 - [x] Make/just targets: `image`, `image-push`
-- [x] Tag as `registry.tools.thaidevops.co/pertisk-kcni:<version>`
+- [x] Tag as `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:<version>`
 - [x] `docker login` before push
 - [x] Push with the Docker engine client. Sibling Pertisk builds found that BuildKit `--push` can fail on this registry with `digest_invalid`; if that happens, `docker buildx build --load` (or export/load) then `docker push`
 - [x] `docker pull` the pushed tag on a clean machine or kind node
@@ -71,7 +71,7 @@ Example:
 
 ```bash
 VERSION=0.1.0
-IMAGE=registry.tools.thaidevops.co/pertisk-kcni
+IMAGE=registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni
 
 docker build -t "${IMAGE}:${VERSION}" -t "${IMAGE}:latest" .
 docker push "${IMAGE}:${VERSION}"
@@ -80,7 +80,7 @@ docker push "${IMAGE}:latest"
 
 ## Helm chart package and upload
 
-- [x] Chart `values.yaml` default `image.repository` is `registry.tools.thaidevops.co/pertisk-kcni`
+- [x] Chart `values.yaml` default `image.repository` is `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`
 - [x] `helm lint` and `helm template` before package
 - [x] `helm package deploy/helm/pertisk-kcni --version <version> --app-version <version>`
 - [x] Add `build/publish-helm-kcni.sh` modeled on other Pertisk charts: login, package, `POST /api/charts`
@@ -114,7 +114,7 @@ helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
 
 ## Exit checklist
 
-- [x] Image `registry.tools.thaidevops.co/pertisk-kcni:<version>` is pullable
+- [x] Image `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:<version>` is pullable
 - [x] Chart `pertisk-kcni` version `<version>` is listed on [charts.tools.thaidevops.co](https://charts.tools.thaidevops.co)
 - [x] `helm install` from the repo starts the DaemonSet using that image
 - [x] Publish docs name the env vars and omit passwords

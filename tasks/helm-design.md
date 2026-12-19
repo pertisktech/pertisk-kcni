@@ -24,7 +24,7 @@ Helm is the supported install path. Raw YAML under `deploy/manifests/` is genera
 | Node PodCIDR | kube-controller-manager `--allocate-node-cidrs=true` and `--cluster-cidr` |
 | Linux | bpffs at `/sys/fs/bpf`, kernel with BPF, veth, overlay |
 | Helm | 3.x |
-| Images | Pull `registry.tools.thaidevops.co/pertisk-kcni`, or load a local tag into kind |
+| Images | Pull `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`, or load a local tag into kind |
 | API reachability | Agent uses `hostNetwork`. When kube-proxy is off, set `k8sServiceHost` and `k8sServicePort` to a real API endpoint, not the `kubernetes` ClusterIP |
 
 kind MVP cluster:
@@ -103,7 +103,7 @@ Defaults for the IPv4 MVP:
 
 ```yaml
 image:
-  repository: registry.tools.thaidevops.co/pertisk-kcni
+  repository: registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni
   tag: ""                     # defaults to chart appVersion
   pullPolicy: IfNotPresent
 
@@ -281,7 +281,7 @@ helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
   --values my-values.yaml
 ```
 
-The published chart pulls `registry.tools.thaidevops.co/pertisk-kcni`. If the registry requires pull auth, set `imagePullSecrets`. Image and chart publish steps are in [docs/release.md](../docs/release.md) and [phase-15-release.md](./phase-15-release.md).
+The published chart pulls `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`. If the registry requires pull auth, set `imagePullSecrets`. Image and chart publish steps are in [docs/release.md](../docs/release.md) and [phase-15-release.md](./phase-15-release.md).
 
 Wait for rollout:
 

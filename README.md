@@ -83,9 +83,9 @@ helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
   --set k8sServicePort=6443
 ```
 
-The published chart pulls `registry.tools.thaidevops.co/pertisk-kcni`. The registry requires pull authentication, so set `imagePullSecrets`. Chart values and L2/dual-stack settings are in [deploy/helm/pertisk-kcni/README.md](deploy/helm/pertisk-kcni/README.md). Publish steps, env vars, and the GitHub Release flow are in [docs/release.md](docs/release.md). Each version tag also gets a [GitHub Release](https://github.com/pertisktech/pertisk-kcni/releases) with the chart `.tgz`.
+The published chart pulls `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`. The registry requires pull authentication, so set `imagePullSecrets`. Chart values and L2/dual-stack settings are in [deploy/helm/pertisk-kcni/README.md](deploy/helm/pertisk-kcni/README.md). Publish steps, env vars, and the GitHub Release flow are in [docs/release.md](docs/release.md). Each version tag also gets a [GitHub Release](https://github.com/pertisktech/pertisk-kcni/releases) with the chart `.tgz`.
 
 ## Publish targets
 
-- Image: `registry.tools.thaidevops.co/pertisk-kcni`
+- Image: `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`
 - Charts: https://charts.tools.thaidevops.co

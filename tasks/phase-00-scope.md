@@ -28,7 +28,7 @@ Lock product shape, constraints, and crate layout before implementation.
 - [x] Confirm CRD API group `kcni.pertisk.io` and Wave 1 kinds from [crd-design.md](./crd-design.md)
 - [x] Confirm MVP boots without CRDs (ConfigMap + node `podCIDR` + NetworkPolicy)
 - [x] Confirm Helm is the supported install path; design is [helm-design.md](./helm-design.md)
-- [x] Confirm image registry `registry.tools.thaidevops.co/pertisk-kcni`
+- [x] Confirm image registry `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`
 - [x] Confirm Helm chart repo `https://charts.tools.thaidevops.co`
 
 ## Study tasks

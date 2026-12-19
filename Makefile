@@ -1,5 +1,5 @@
 VERSION ?= 0.1.0
-IMAGE ?= registry.tools.thaidevops.co/pertisk-kcni
+IMAGE ?= registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni
 DOCKER_BUILDER ?= pertisk-kcni-builder
 PLATFORM ?=
 IMAGE_PLATFORM_ARGS = $(if $(PLATFORM),--platform $(PLATFORM),)
@@ -79,7 +79,7 @@ helm-lint:
 	helm template pertisk-kcni deploy/helm/pertisk-kcni \
 		--namespace kube-system \
 		--set kubeProxyReplacement=true \
-		--set k8sServiceHost=pertisk-kcni-control-plane | grep -q 'registry.tools.thaidevops.co/pertisk-kcni:0.1.0'
+		--set k8sServiceHost=pertisk-kcni-control-plane | grep -q 'registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:0.1.0'
 	if helm template pertisk-kcni deploy/helm/pertisk-kcni \
 		--namespace kube-system \
 		--set kubeProxyReplacement=true >/dev/null; then \

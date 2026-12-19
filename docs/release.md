@@ -4,7 +4,7 @@ Published artifacts:
 
 | Artifact | Location |
 | --- | --- |
-| Container image | `registry.tools.thaidevops.co/pertisk-kcni:<version>` |
+| Container image | `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:<version>` |
 | Helm chart | `pertisk/pertisk-kcni` from `https://charts.tools.thaidevops.co` |
 
 The runtime image is Linux. The first published platform is `linux/amd64`. Add `linux/arm64` when a lab needs it. macOS builds the same Dockerfile through Docker.
@@ -44,9 +44,9 @@ VERSION=0.1.0 make image-push
 
 Record the printed image digest in the release notes.
 
-Published `0.1.0`:
+Published `0.1.0` (pushed before the move to the `pertisk-tech` project, at `registry.tools.thaidevops.co/pertisk-kcni:0.1.0`):
 
-- Image: `registry.tools.thaidevops.co/pertisk-kcni:0.1.0`
+- Image: `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:0.1.0`
 - Digest: `sha256:928e3ae8e835b6dc14a2a579c3912ea1809e599cb51b320701ed1ba5faf0bcbd`
 - Platform: `linux/amd64`
 

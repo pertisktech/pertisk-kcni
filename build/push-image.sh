@@ -10,7 +10,7 @@
 #   or HARBOR_USERNAME + HARBOR_PASSWORD
 #
 # Env:
-#   IMAGE          default registry.tools.thaidevops.co/pertisk-kcni
+#   IMAGE          default registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni
 #   PLATFORM       default linux/amd64
 #   REGISTRY       default registry.tools.thaidevops.co
 #   PUSH_LATEST    1 to also tag and push :latest
@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 VERSION="${VERSION:-}"
-IMAGE="${IMAGE:-registry.tools.thaidevops.co/pertisk-kcni}"
+IMAGE="${IMAGE:-registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni}"
 PLATFORM="${PLATFORM:-linux/amd64}"
 REGISTRY="${REGISTRY:-registry.tools.thaidevops.co}"
 PUSH_LATEST="${PUSH_LATEST:-0}"

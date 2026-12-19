@@ -42,7 +42,7 @@ MVP = Phases 0–8. Observability starts earlier as logs and counters, then land
 | 12. CRDs | Typed Kubernetes API | `KcniCluster`, `KcniNode`, `KcniEndpoint` live; ConfigMap fallback remains | 8 (Wave 1); Wave 2 after policy maps exist |
 | 13. Dual-stack | IPv4 and IPv6 Pods and Services | Dual-stack kind: both families ping; dual-stack ClusterIP works | 8; CRD status fields after 12 |
 | 14. L2 LoadBalancer | VIP on the LAN via ARP/NDP | Client reaches LoadBalancer VIP; leader failover works | 7, 12; IPv6 VIP after 13 |
-| 15. Release | Image and chart published | Image pullable from `registry.tools.thaidevops.co/pertisk-kcni`; chart listed on `charts.tools.thaidevops.co` | 1 for Dockerfile; 6 for first cluster-ready publish |
+| 15. Release | Image and chart published | Image pullable from `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`; chart listed on `charts.tools.thaidevops.co` | 1 for Dockerfile; 6 for first cluster-ready publish |
 
 ## Phase details
 
@@ -136,7 +136,7 @@ Allocate LoadBalancer VIPs and announce them on L2. One lease holder answers ARP
 
 ### Phase 15 — Image and Helm chart publish
 
-Build the Linux runtime image, push `registry.tools.thaidevops.co/pertisk-kcni`, package the chart, and upload it to [charts.tools.thaidevops.co](https://charts.tools.thaidevops.co). Tasks: [phase-15-release.md](./phase-15-release.md).
+Build the Linux runtime image, push `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`, package the chart, and upload it to [charts.tools.thaidevops.co](https://charts.tools.thaidevops.co). Tasks: [phase-15-release.md](./phase-15-release.md).
 
 **Exit:** the image is pullable; `helm search repo pertisk/pertisk-kcni` shows the version; install from the chart repo starts the DaemonSet.
 
