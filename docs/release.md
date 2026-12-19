@@ -44,6 +44,14 @@ VERSION=0.1.0 make image-push
 
 Record the printed image digest in the release notes.
 
+Published `0.1.0`:
+
+- Image: `registry.tools.thaidevops.co/pertisk-kcni:0.1.0`
+- Digest: `sha256:928e3ae8e835b6dc14a2a579c3912ea1809e599cb51b320701ed1ba5faf0bcbd`
+- Platform: `linux/amd64`
+
+The registry requires pull authentication. Cluster installs need `imagePullSecrets`.
+
 ## Package and upload the chart
 
 ```bash
@@ -69,7 +77,8 @@ helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
   --namespace kube-system \
   --version 0.1.0 \
   --set k8sServiceHost=<api-host> \
-  --set k8sServicePort=6443
+  --set k8sServicePort=6443 \
+  --set imagePullSecrets[0].name=pertisk-registry
 ```
 
 kind labs still build a local tag and `kind load` it. See the local Helm path in the README.

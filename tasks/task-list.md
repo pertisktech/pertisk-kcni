@@ -153,9 +153,9 @@ Design: [l2-lb-design.md](./l2-lb-design.md)
 ## Phase 15 — Image and chart publish
 
 - [x] Dockerfile builds `pertisk-agent`, `pertisk-cni`, `pertiskctl`
-- [ ] Push `registry.tools.thaidevops.co/pertisk-kcni:<version>`
-- [ ] Package Helm chart and upload to `https://charts.tools.thaidevops.co`
-- [ ] Install from `helm repo add pertisk https://charts.tools.thaidevops.co`
+- [x] Push `registry.tools.thaidevops.co/pertisk-kcni:<version>`
+- [x] Package Helm chart and upload to `https://charts.tools.thaidevops.co`
+- [x] Install from `helm repo add pertisk https://charts.tools.thaidevops.co`
 - [x] Keep registry passwords in env/CI, not in git
 
 File: [phase-15-release.md](./phase-15-release.md)

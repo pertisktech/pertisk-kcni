@@ -83,7 +83,7 @@ helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
   --set k8sServicePort=6443
 ```
 
-The published chart pulls `registry.tools.thaidevops.co/pertisk-kcni`. If the registry requires pull auth, set `imagePullSecrets`. Publish steps and env vars are in [docs/release.md](docs/release.md).
+The published chart pulls `registry.tools.thaidevops.co/pertisk-kcni`. The registry requires pull authentication, so set `imagePullSecrets`. Publish steps and env vars are in [docs/release.md](docs/release.md).
 
 ## Publish targets
 

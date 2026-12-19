@@ -62,10 +62,10 @@ Env names used by other Pertisk publish scripts: `HELM_USER`, `HELM_PASSWORD`, o
 
 - [x] Make/just targets: `image`, `image-push`
 - [x] Tag as `registry.tools.thaidevops.co/pertisk-kcni:<version>`
-- [ ] `docker login` before push
+- [x] `docker login` before push
 - [x] Push with the Docker engine client. Sibling Pertisk builds found that BuildKit `--push` can fail on this registry with `digest_invalid`; if that happens, `docker buildx build --load` (or export/load) then `docker push`
-- [ ] `docker pull` the pushed tag on a clean machine or kind node
-- [ ] Record the image digest in the release notes
+- [x] `docker pull` the pushed tag on a clean machine or kind node
+- [x] Record the image digest in the release notes
 
 Example:
 
@@ -84,9 +84,9 @@ docker push "${IMAGE}:latest"
 - [x] `helm lint` and `helm template` before package
 - [x] `helm package deploy/helm/pertisk-kcni --version <version> --app-version <version>`
 - [x] Add `build/publish-helm-kcni.sh` modeled on other Pertisk charts: login, package, `POST /api/charts`
-- [ ] Upload requires auth; unauthenticated upload must fail
-- [ ] Confirm `https://charts.tools.thaidevops.co/index.yaml` lists `pertisk-kcni`
-- [ ] Confirm the chart artifact URL returns the `.tgz`
+- [x] Upload requires auth; unauthenticated upload must fail
+- [x] Confirm `https://charts.tools.thaidevops.co/index.yaml` lists `pertisk-kcni`
+- [x] Confirm the chart artifact URL returns the `.tgz`
 
 ## Install from the published artifacts
 
@@ -114,7 +114,7 @@ helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
 
 ## Exit checklist
 
-- [ ] Image `registry.tools.thaidevops.co/pertisk-kcni:<version>` is pullable
-- [ ] Chart `pertisk-kcni` version `<version>` is listed on [charts.tools.thaidevops.co](https://charts.tools.thaidevops.co)
-- [ ] `helm install` from the repo starts the DaemonSet using that image
+- [x] Image `registry.tools.thaidevops.co/pertisk-kcni:<version>` is pullable
+- [x] Chart `pertisk-kcni` version `<version>` is listed on [charts.tools.thaidevops.co](https://charts.tools.thaidevops.co)
+- [x] `helm install` from the repo starts the DaemonSet using that image
 - [x] Publish docs name the env vars and omit passwords
