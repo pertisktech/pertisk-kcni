@@ -310,6 +310,8 @@ pub fn to_uplink(ctx: TcContext) -> i32 {
 fn try_to_uplink(ctx: &TcContext) -> Result<i32, u32> {
     let eth_proto = u16::from_be(load::<u16>(ctx, 12)?);
     if eth_proto == ETH_P_IP {
+        // Replies from a local hostNetwork LoadBalancer/NodePort backend.
+        reverse_nat(ctx)?;
         maybe_masquerade(ctx)?;
         // Host replies to remote Pods follow the kernel peer route out the NIC.
         // Encapsulate them so the receiving node sees Geneve instead of a
@@ -500,27 +502,35 @@ fn service_nat_uplink(ctx: &TcContext) -> Result<(), u32> {
         };
         (*scratch).ct_val.xlate_ip = (*scratch).backend_ip;
         (*scratch).ct_val.xlate_port = (*scratch).backend_port;
-        (*scratch).flags = CT_FLAG_UPLINK;
+    }
+    // A hostNetwork backend on this node owns the SNAT address. SNAT would make
+    // src == dst == local IP, which the kernel drops as a martian on ingress,
+    // so keep the client source and reverse NAT the reply in `to_uplink`.
+    let local = uplink_snat_ip(ctx) == Some(backend.ip);
+    unsafe {
+        (*scratch).flags = if local { 0 } else { CT_FLAG_UPLINK };
     }
     apply_new_dnat(ctx, scratch)?;
-    apply_uplink_snat(ctx, scratch)?;
+    if !local {
+        apply_uplink_snat(ctx, scratch)?;
+    }
     insert_service_ct(scratch);
     Ok(())
 }
 
+fn uplink_snat_ip(ctx: &TcContext) -> Option<u32> {
+    let ifindex = skb_ifindex(ctx);
+    let ip = if let Some(ptr) = unsafe { IFACE_ADDR.get(&ifindex) } {
+        *ptr
+    } else {
+        NODECFG.get(0)?.snat_ip
+    };
+    (ip != 0).then_some(ip)
+}
+
 #[inline(never)]
 fn apply_uplink_snat(ctx: &TcContext, scratch: *mut Scratch) -> Result<(), u32> {
-    let ifindex = skb_ifindex(ctx);
-    let snat_ip = if let Some(ptr) = unsafe { IFACE_ADDR.get(&ifindex) } {
-        *ptr
-    } else if let Some(cfg) = NODECFG.get(0) {
-        cfg.snat_ip
-    } else {
-        return Err(DROP_SERVICE);
-    };
-    if snat_ip == 0 {
-        return Err(DROP_SERVICE);
-    }
+    let snat_ip = uplink_snat_ip(ctx).ok_or(DROP_SERVICE)?;
     unsafe {
         (*scratch).flags |= CT_FLAG_UPLINK;
         (*scratch).nat_old_ip = (*scratch).src;

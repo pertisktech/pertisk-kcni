@@ -228,6 +228,60 @@ wait_ok "control-plane holds VIP for remote backends" bash -c "test \"\$(docker 
 wait_ok "client reaches VIP through a remote backend" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$VIP/ | grep -q pertisk-l2"
 NODEPORT="$(kx get svc web -o jsonpath='{.spec.ports[0].nodePort}')"
 wait_ok "NodePort on control-plane reaches remote backend" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$CP_IP:$NODEPORT/ | grep -q pertisk-l2"
+
+# hostNetwork backend on the VIP holder, like an ingress controller.
+# Uplink SNAT to the node IP would make src == dst and the kernel drops it.
+k apply -f - <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hostweb
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hostweb
+  template:
+    metadata:
+      labels:
+        app: hostweb
+    spec:
+      hostNetwork: true
+      nodeSelector:
+        kubernetes.io/hostname: "$CP"
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: web
+          image: busybox:1.36
+          command: ["sh", "-c", "mkdir -p /www && echo pertisk-l2-host >/www/index.html && httpd -f -p 18080 -h /www"]
+          ports:
+            - name: http
+              containerPort: 18080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hostweb
+spec:
+  type: LoadBalancer
+  selector:
+    app: hostweb
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+EOF
+kx rollout status deploy/hostweb --timeout=180s
+wait_ok "hostweb VIP assigned" bash -c "test -n \"\$(docker exec $CP kubectl --kubeconfig /etc/kubernetes/admin.conf get svc hostweb -o jsonpath='{.status.loadBalancer.ingress[0].ip}')\""
+HOSTVIP="$(vip_of hostweb)"
+wait_ok "control-plane holds hostweb VIP" bash -c "test \"\$(docker exec $CP kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system get lease kcni-l2-default-hostweb-ipv4 -o jsonpath='{.spec.holderIdentity}')\" = '$CP'"
+wait_ok "client reaches VIP through a local hostNetwork backend" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$HOSTVIP/ | grep -q pertisk-l2-host"
+HOSTPORT="$(kx get svc hostweb -o jsonpath='{.spec.ports[0].nodePort}')"
+wait_ok "NodePort reaches a local hostNetwork backend" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$CP_IP:$HOSTPORT/ | grep -q pertisk-l2-host"
+wait_ok "NodePort on worker reaches a remote hostNetwork backend" bash -c "docker exec $CLIENT wget -q -T 3 -O - http://$WORKER_IP:$HOSTPORT/ | grep -q pertisk-l2-host"
+kx delete deploy hostweb --wait=true
+kx delete svc hostweb --wait=true
 kx patch deploy web --type json -p '[{"op":"remove","path":"/spec/template/spec/nodeSelector"}]'
 kx rollout status deploy/web --timeout=180s
 k apply -f - <<EOF

@@ -146,6 +146,7 @@ pub fn to_uplink(ctx: &TcContext) -> Result<i32, u32> {
         bump_pass();
         return Ok(TC_ACT_OK);
     }
+    reverse_nat6(ctx)?;
     let dest = load::<[u8; 16]>(ctx, IPV6_DST_OFF)?;
     let key = Key::new(128, dest);
     if let Some(remote) = ROUTES6.get(&key) {
@@ -573,10 +574,20 @@ fn service_nat_uplink6(ctx: &TcContext) -> Result<(), u32> {
             (*scratch).backend_ip.as_ptr(),
         );
         (*scratch).ct_val.xlate_port = (*scratch).backend_port;
-        (*scratch).flags = CT_FLAG_UPLINK;
+    }
+    // Same martian-source rule as IPv4: a local hostNetwork backend keeps the
+    // client source and `to_uplink` reverse NATs the reply.
+    let ifindex = crate::skb_ifindex(ctx);
+    let local = unsafe { IFACE_ADDR6.get(&ifindex) }
+        .map(|snat| addr_eq(snat.0.as_ptr(), unsafe { (*scratch).backend_ip.as_ptr() }))
+        .unwrap_or(false);
+    unsafe {
+        (*scratch).flags = if local { 0 } else { CT_FLAG_UPLINK };
     }
     apply_new_dnat6(ctx, scratch)?;
-    apply_uplink_snat6(ctx, scratch)?;
+    if !local {
+        apply_uplink_snat6(ctx, scratch)?;
+    }
     insert_service_ct6(scratch);
     Ok(())
 }
