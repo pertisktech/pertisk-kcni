@@ -16,7 +16,7 @@ on:
         default: "0.1.0"
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   IMAGE: registry.tools.thaidevops.co/pertisk-kcni
@@ -34,13 +34,14 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.version }}"
+            TAG="${{ inputs.version }}"
           else
-            VERSION="${GITHUB_REF#refs/tags/}"
+            TAG="${GITHUB_REF#refs/tags/}"
           fi
-          VERSION="${VERSION#v}"
+          VERSION="${TAG#v}"
           test -n "$VERSION"
           echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "TAG=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Login to container registry
         env:
@@ -57,11 +58,14 @@ jobs:
           echo "$PASSWORD" | docker login "$REGISTRY" -u "$USERNAME" --password-stdin
 
       - name: Build and push image
+        id: image
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
           set -euo pipefail
-          VERSION="$VERSION" IMAGE="$IMAGE" PLATFORM=linux/amd64 PUSH_LATEST=1 ./build/push-image.sh
+          VERSION="$VERSION" IMAGE="$IMAGE" PLATFORM=linux/amd64 PUSH_LATEST=1 ./build/push-image.sh | tee push.log
+          DIGEST="$(awk '/^Digest: / { sub(/.*@/, "", $2); print $2; exit }' push.log)"
+          echo "DIGEST=${DIGEST}" >> "$GITHUB_OUTPUT"
           docker pull "${IMAGE}:${VERSION}"
           docker run --rm --entrypoint /usr/bin/pertisk-agent "${IMAGE}:${VERSION}" --version
 
@@ -79,3 +83,57 @@ jobs:
           chmod +x build/publish-helm-kcni.sh
           ./build/publish-helm-kcni.sh
           curl -fsS "${HELM_CHART_REPO_URL}/index.yaml" | grep -q "pertisk-kcni:"
+          (cd dist && sha256sum "pertisk-kcni-${VERSION}.tgz" > "pertisk-kcni-${VERSION}.tgz.sha256")
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          TAG: ${{ steps.version.outputs.TAG }}
+          DIGEST: ${{ steps.image.outputs.DIGEST }}
+        run: |
+          set -euo pipefail
+          CHART="dist/pertisk-kcni-${VERSION}.tgz"
+          {
+            echo "## Artifacts"
+            echo
+            echo "| Artifact | Reference |"
+            echo "| --- | --- |"
+            echo "| Image | \`${IMAGE}:${VERSION}\` (linux/amd64) |"
+            if [ -n "$DIGEST" ]; then
+              echo "| Image digest | \`${DIGEST}\` |"
+            fi
+            echo "| Helm chart | \`pertisk/pertisk-kcni\` ${VERSION} from ${HELM_CHART_REPO_URL} |"
+            echo
+            echo "## Install"
+            echo
+            echo '```bash'
+            echo "kubectl -n kube-system create secret docker-registry pertisk-registry \\"
+            echo "  --docker-server=${REGISTRY} \\"
+            echo "  --docker-username=\"\$REGISTRY_USER\" \\"
+            echo "  --docker-password=\"\$REGISTRY_PASSWORD\""
+            echo
+            echo "helm repo add pertisk ${HELM_CHART_REPO_URL}"
+            echo "helm repo update"
+            echo "helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \\"
+            echo "  --namespace kube-system \\"
+            echo "  --version ${VERSION} \\"
+            echo "  --set k8sServiceHost=<api-host> \\"
+            echo "  --set k8sServicePort=6443 \\"
+            echo "  --set imagePullSecrets[0].name=pertisk-registry"
+            echo '```'
+            echo
+            echo "Apply CRD changes before upgrading an existing release: \`kubectl apply -f deploy/crds/\`."
+            echo "Chart values: [deploy/helm/pertisk-kcni/README.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/deploy/helm/pertisk-kcni/README.md)."
+          } > release-notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "pertisk-kcni ${VERSION}" --notes-file release-notes.md
+            gh release upload "$TAG" "$CHART" "${CHART}.sha256" --clobber
+          else
+            gh release create "$TAG" "$CHART" "${CHART}.sha256" \
+              --title "pertisk-kcni ${VERSION}" \
+              --notes-file release-notes.md \
+              --generate-notes \
+              --target "$GITHUB_SHA"
+          fi

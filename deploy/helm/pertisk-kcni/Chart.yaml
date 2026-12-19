@@ -5,3 +5,10 @@ type: application
 version: 0.1.0
 appVersion: "0.1.0"
 home: https://github.com/pertisktech/pertisk-kcni
+sources:
+  - https://github.com/pertisktech/pertisk-kcni
+keywords:
+  - cni
+  - ebpf
+  - networking
+  - loadbalancer

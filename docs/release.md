@@ -83,6 +83,35 @@ helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
 
 kind labs still build a local tag and `kind load` it. See the local Helm path in the README.
 
+Chart values, L2, dual-stack, CRD upgrade, and uninstall notes live in [deploy/helm/pertisk-kcni/README.md](../deploy/helm/pertisk-kcni/README.md). The README ships inside the chart package, so `helm show readme pertisk/pertisk-kcni` prints it.
+
 ## CI
 
-CI builds the runtime image on Linux and checks `pertisk-agent --version`. A version tag or the Release workflow logs in, pushes the image, packages the chart, and uploads it. A failed push or upload fails the job.
+CI builds the runtime image on Linux and checks `pertisk-agent --version`.
+
+The Release workflow (`.github/workflows/release.yml`) runs on a pushed tag such as `0.2.0` or `v0.2.0`, or from **Run workflow** with a `version` input. It:
+
+1. Logs in to the registry, pushes `<version>` and `latest`, and records the image digest.
+2. Packages the chart at the same version and uploads it to the chart repo.
+3. Creates the GitHub Release for the tag. Assets are `pertisk-kcni-<version>.tgz` and its `.sha256`. Notes list the image, digest, chart repo, and install command, followed by generated commit notes.
+
+A rerun for an existing release replaces its notes and assets. A manual run with a tag that does not exist yet creates the tag at the run commit. A failed push, upload, or release step fails the job.
+
+Cut a release:
+
+```bash
+# bump deploy/helm/pertisk-kcni/Chart.yaml version and appVersion first
+git tag 0.2.0
+git push origin 0.2.0
+gh run watch "$(gh run list --workflow Release --limit 1 --json databaseId -q '.[0].databaseId')"
+gh release view 0.2.0
+```
+
+Repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Use |
+| --- | --- |
+| `REGISTRY_USER` / `REGISTRY_PASSWORD` | Registry push; `HARBOR_USERNAME` / `HARBOR_PASSWORD` also work |
+| `HELM_CHART_TOKEN` | Chart upload Bearer token; or set `HELM_USER` / `HELM_PASSWORD` |
+
+The GitHub Release uses the workflow `GITHUB_TOKEN` with `contents: write`. It needs no extra secret.
