@@ -573,12 +573,24 @@ pub fn add_vip(iface: &str, ip: std::net::IpAddr) -> Result<()> {
             let _ = std::process::Command::new("ip")
                 .args(["addr", "del", &spec, "dev", iface])
                 .status();
+            // Deprecated (preferred_lft 0) keeps the VIP out of source address
+            // selection and node InternalIP discovery; it still receives traffic.
             let status = std::process::Command::new("ip")
-                .args(["-6", "addr", "add", &spec, "dev", iface, "nodad"])
+                .args([
+                    "-6",
+                    "addr",
+                    "add",
+                    &spec,
+                    "dev",
+                    iface,
+                    "nodad",
+                    "preferred_lft",
+                    "0",
+                ])
                 .status()
                 .with_context(|| format!("add VIP {spec} on {iface}"))?;
             if !status.success() {
-                anyhow::bail!("ip -6 addr add {spec} dev {iface} nodad failed");
+                anyhow::bail!("ip -6 addr add {spec} dev {iface} nodad preferred_lft 0 failed");
             }
         }
     }
@@ -597,7 +609,9 @@ fn ipv6_vip_ready(iface: &str, vip: Ipv6Addr) -> Result<bool> {
     let needle = vip.to_string();
     for line in text.lines() {
         if line.contains(&needle) && line.contains("/128") {
-            return Ok(!line.contains("dadfailed") && !line.contains("tentative"));
+            return Ok(!line.contains("dadfailed")
+                && !line.contains("tentative")
+                && line.contains("deprecated"));
         }
     }
     Ok(false)

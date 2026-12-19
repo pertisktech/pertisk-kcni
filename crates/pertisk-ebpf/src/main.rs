@@ -503,10 +503,11 @@ fn service_nat_uplink(ctx: &TcContext) -> Result<(), u32> {
         (*scratch).ct_val.xlate_ip = (*scratch).backend_ip;
         (*scratch).ct_val.xlate_port = (*scratch).backend_port;
     }
-    // A hostNetwork backend on this node owns the SNAT address. SNAT would make
+    // A hostNetwork backend on this node owns the SNAT address or the VIP itself
+    // (when the node reports the VIP as an address). SNAT would make
     // src == dst == local IP, which the kernel drops as a martian on ingress,
     // so keep the client source and reverse NAT the reply in `to_uplink`.
-    let local = uplink_snat_ip(ctx) == Some(backend.ip);
+    let local = backend.ip == dst || uplink_snat_ip(ctx) == Some(backend.ip);
     unsafe {
         (*scratch).flags = if local { 0 } else { CT_FLAG_UPLINK };
     }

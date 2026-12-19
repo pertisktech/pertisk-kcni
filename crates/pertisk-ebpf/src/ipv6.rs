@@ -578,7 +578,9 @@ fn service_nat_uplink6(ctx: &TcContext) -> Result<(), u32> {
     // Same martian-source rule as IPv4: a local hostNetwork backend keeps the
     // client source and `to_uplink` reverse NATs the reply.
     let ifindex = crate::skb_ifindex(ctx);
-    let local = unsafe { IFACE_ADDR6.get(&ifindex) }
+    let local = addr_eq(unsafe { (*scratch).backend_ip.as_ptr() }, unsafe {
+        (*scratch).dst.as_ptr()
+    }) || unsafe { IFACE_ADDR6.get(&ifindex) }
         .map(|snat| addr_eq(snat.0.as_ptr(), unsafe { (*scratch).backend_ip.as_ptr() }))
         .unwrap_or(false);
     unsafe {
