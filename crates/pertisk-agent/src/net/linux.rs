@@ -572,6 +572,8 @@ pub fn add_vip(iface: &str, ip: std::net::IpAddr) -> Result<()> {
             }
             let _ = std::process::Command::new("ip")
                 .args(["addr", "del", &spec, "dev", iface])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .status();
             // Deprecated (preferred_lft 0) keeps the VIP out of source address
             // selection and node InternalIP discovery; it still receives traffic.
@@ -622,8 +624,11 @@ pub fn del_vip(iface: &str, ip: std::net::IpAddr) -> Result<()> {
         std::net::IpAddr::V4(v4) => format!("{v4}/32"),
         std::net::IpAddr::V6(v6) => format!("{v6}/128"),
     };
+    // Non-holders call this every reconcile; "address not found" is expected.
     let _ = std::process::Command::new("ip")
         .args(["addr", "del", &spec, "dev", iface])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status();
     Ok(())
 }
