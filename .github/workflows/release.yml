@@ -22,6 +22,7 @@ env:
   IMAGE: registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni
   REGISTRY: registry.tools.thaidevops.co
   HELM_CHART_REPO_URL: https://charts.tools.thaidevops.co
+  PLATFORMS: linux/amd64,linux/arm64
 
 jobs:
   publish:
@@ -57,17 +58,26 @@ jobs:
           test -n "$PASSWORD" || { echo "REGISTRY_PASSWORD or HARBOR_PASSWORD secret is empty" >&2; exit 1; }
           echo "$PASSWORD" | docker login "$REGISTRY" -u "$USERNAME" --password-stdin
 
+      # Userspace binaries cross-compile natively; QEMU only runs the arm64
+      # runtime-stage apt-get and the arm64 smoke test.
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
       - name: Build and push image
         id: image
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
           set -euo pipefail
-          VERSION="$VERSION" IMAGE="$IMAGE" PLATFORM=linux/amd64 PUSH_LATEST=1 ./build/push-image.sh | tee push.log
+          VERSION="$VERSION" IMAGE="$IMAGE" PLATFORMS="$PLATFORMS" PUSH_LATEST=1 ./build/push-image.sh | tee push.log
           DIGEST="$(awk '/^Digest: / { sub(/.*@/, "", $2); print $2; exit }' push.log)"
           echo "DIGEST=${DIGEST}" >> "$GITHUB_OUTPUT"
-          docker pull "${IMAGE}:${VERSION}"
-          docker run --rm --entrypoint /usr/bin/pertisk-agent "${IMAGE}:${VERSION}" --version
+          docker manifest inspect "${IMAGE}:${VERSION}"
+          for platform in ${PLATFORMS//,/ }; do
+            docker pull --platform "$platform" "${IMAGE}:${VERSION}"
+            docker run --rm --platform "$platform" --entrypoint /usr/bin/pertisk-agent "${IMAGE}:${VERSION}" --version
+          done
 
       - uses: azure/setup-helm@v4
 
@@ -99,10 +109,11 @@ jobs:
             echo
             echo "| Artifact | Reference |"
             echo "| --- | --- |"
-            echo "| Image | \`${IMAGE}:${VERSION}\` (linux/amd64) |"
+            echo "| Image | \`${IMAGE}:${VERSION}\` (${PLATFORMS//,/, }) |"
             if [ -n "$DIGEST" ]; then
-              echo "| Image digest | \`${DIGEST}\` |"
+              echo "| Image digest (manifest list) | \`${DIGEST}\` |"
             fi
+            echo "| Per-arch tags | \`${VERSION}-amd64\`, \`${VERSION}-arm64\` |"
             echo "| Helm chart | \`pertisk/pertisk-kcni\` ${VERSION} from ${HELM_CHART_REPO_URL} |"
             echo
             echo "## Install"

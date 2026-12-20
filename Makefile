@@ -35,7 +35,7 @@ image-test: image
 	docker run --rm --entrypoint /usr/bin/pertiskctl $(IMAGE):$(VERSION) --version
 
 image-push:
-	VERSION=$(VERSION) IMAGE=$(IMAGE) PLATFORM=$(if $(PLATFORM),$(PLATFORM),linux/amd64) ./build/push-image.sh
+	VERSION=$(VERSION) IMAGE=$(IMAGE) PLATFORMS=$(if $(PLATFORM),$(PLATFORM),linux/amd64,linux/arm64) ./build/push-image.sh
 
 helm-package:
 	VERSION=$(VERSION) PACKAGE_ONLY=1 ./build/publish-helm-kcni.sh
