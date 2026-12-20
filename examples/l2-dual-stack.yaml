@@ -1,0 +1,39 @@
+# LoadBalancer VIP pool and L2 announcement policy (IPv4 ARP + IPv6 NDP).
+# Requires config.l2Announcements=true; IPv6 VIPs also need config.ipv6.enabled=true.
+#
+# Pool CIDRs must be on the nodes' L2 segment and outside DHCP / SLAAC use:
+#   - IPv4: inside the node subnet (here 10.1.1.0/24).
+#   - IPv6: inside the nodes' on-link /64. An address from another prefix is routed
+#     away by the router and never reaches the cluster. ISP-delegated prefixes can
+#     change; update the pool, Service status, and AAAA records together if they do.
+apiVersion: kcni.pertisk.tech/v1alpha1
+kind: KcniLoadBalancerPool
+metadata:
+  name: ingress
+spec:
+  cidrs:
+    - 10.1.1.120/32
+    - 2405:9800:b901:194c::120/128
+  # true: Services without a VIP get the next free address from this pool.
+  autoAssign: true
+  # Optional: only hand addresses to matching Services.
+  # serviceSelector:
+  #   matchLabels:
+  #     app.kubernetes.io/name: pertisk-ingress
+---
+apiVersion: kcni.pertisk.tech/v1alpha1
+kind: KcniL2AnnouncementPolicy
+metadata:
+  name: lan
+spec:
+  serviceSelector: {}
+  # {} lets any node hold a VIP. Pin to one node when the backend is a hostNetwork
+  # Pod and the kubelet reports announced VIPs as node addresses (see the chart README).
+  nodeSelector: {}
+  # nodeSelector:
+  #   matchLabels:
+  #     kubernetes.io/hostname: k8s-rust-worker-1
+  interfaces:
+    - "^eth[0-9]+"
+  loadBalancerIPs: true
+  externalIPs: false

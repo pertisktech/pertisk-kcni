@@ -1,0 +1,27 @@
+# Dual-stack LoadBalancer Service announced by pertisk-kcni.
+# ipFamilies decides which VIPs it gets: one IPv4 and one IPv6 from a matching pool.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: default
+spec:
+  type: LoadBalancer
+  # Optional. Empty or kcni.pertisk.tech/l2 is handled by pertisk-kcni; any other
+  # class is left to another controller.
+  loadBalancerClass: kcni.pertisk.tech/l2
+  ipFamilyPolicy: RequireDualStack
+  ipFamilies:
+    - IPv4
+    - IPv6
+  # Optional single fixed VIP instead of pool auto-assign:
+  # loadBalancerIP: 10.1.1.121
+  # Local is accepted and treated as Cluster.
+  externalTrafficPolicy: Cluster
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      protocol: TCP
