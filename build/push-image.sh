@@ -66,8 +66,8 @@ done
 push_manifest() {
   local list="$1"
   docker manifest rm "$list" >/dev/null 2>&1 || true
-  docker manifest create "$list" "${arch_refs[@]}"
-  docker manifest push --purge "$list" | tail -n 1
+  docker manifest create "$list" "${arch_refs[@]}" >&2
+  docker manifest push --purge "$list" | grep -Eo 'sha256:[0-9a-f]{64}' | tail -n 1
 }
 
 digest="$(push_manifest "${IMAGE}:${VERSION}")"

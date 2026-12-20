@@ -7,7 +7,7 @@ Published artifacts:
 | Container image | `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:<version>` |
 | Helm chart | `pertisk/pertisk-kcni` from `https://charts.tools.thaidevops.co` |
 
-The runtime image is Linux. The first published platform is `linux/amd64`. Add `linux/arm64` when a lab needs it. macOS builds the same Dockerfile through Docker.
+The runtime image is Linux, published for `linux/amd64` and `linux/arm64` as one multi-arch tag. The Dockerfile builder runs on the build host's native platform and cross-compiles the userspace binaries, so neither architecture compiles under emulation. The eBPF object (`bpfel`) is the same on both. macOS builds the same Dockerfile through Docker.
 
 The image runs as root. The agent must enter host netns, pin programs on bpffs, and install `pertisk-cni` on the node.
 
@@ -40,7 +40,7 @@ make image-test
 VERSION=0.1.0 make image-push
 ```
 
-`make image` builds the native Docker platform so a local kind lab can load the image. `make image-push` builds `linux/amd64`, loads it into the local engine, then `docker push`. That avoids BuildKit `--push`, which has returned `digest_invalid` on this registry.
+`make image` builds the native Docker platform so a local kind lab can load the image. `make image-push` builds each platform into the local engine and pushes it as `<version>-amd64` and `<version>-arm64` with `docker push`. It then joins them into the `<version>` manifest list with `docker manifest`. That avoids BuildKit `--push`, which has returned `digest_invalid` on this registry. Use `PLATFORM=linux/amd64 make image-push` for a single architecture.
 
 Record the printed image digest in the release notes.
 
@@ -91,7 +91,7 @@ CI builds the runtime image on Linux and checks `pertisk-agent --version`.
 
 The Release workflow (`.github/workflows/release.yml`) runs on a pushed tag such as `0.2.0` or `v0.2.0`, or from **Run workflow** with a `version` input. It:
 
-1. Logs in to the registry, pushes `<version>` and `latest`, and records the image digest.
+1. Logs in to the registry, builds `linux/amd64` and `linux/arm64`, and pushes the `<version>` and `latest` manifest lists. It runs `pertisk-agent --version` on each architecture and records the manifest-list digest.
 2. Packages the chart at the same version and uploads it to the chart repo.
 3. Creates the GitHub Release for the tag. Assets are `pertisk-kcni-<version>.tgz` and its `.sha256`. Notes list the image, digest, chart repo, and install command, followed by generated commit notes.
 
