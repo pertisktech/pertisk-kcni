@@ -23,7 +23,7 @@ config:
   policyEnforcement: default
   masquerade: true
   l2Announcements: false
-  logLevel: info
+  logLevel: warn
 
 cni:
   install: true
