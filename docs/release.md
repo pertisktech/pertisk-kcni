@@ -9,6 +9,8 @@ Published artifacts:
 
 The runtime image is Linux, published for `linux/amd64` and `linux/arm64` as one multi-arch tag. The Dockerfile builder runs on the build host's native platform and cross-compiles the userspace binaries, so neither architecture compiles under emulation. The eBPF object (`bpfel`) is the same on both. macOS builds the same Dockerfile through Docker.
 
+The runtime base is Wolfi (`cgr.dev/chainguard/wolfi-base`) with only `iproute2`, `kmod`, `mount`, and CA certificates, the programs the agent runs. Each build runs `apk upgrade`, so a rebuild picks up OS fixes. Check with `trivy image <image>` and `cargo audit`.
+
 The image runs as root. The agent must enter host netns, pin programs on bpffs, and install `pertisk-cni` on the node.
 
 Empty `image.tag` in chart values uses `Chart.appVersion`. Keep the image tag, chart `version`, and `appVersion` on the same release number.

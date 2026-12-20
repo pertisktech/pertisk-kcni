@@ -1,7 +1,7 @@
 # Keep in sync with the repo-root Dockerfile. Lab scripts still pass -f docker/Dockerfile.
 # Runtime image for pertisk-kcni.
 # The agent runs as root: CNI needs host netns, bpffs pins, and node CNI paths.
-# Published images are Linux (amd64, arm64). macOS developers build this file through Docker.
+# Published images are Linux (amd64, arm64) on a Wolfi runtime. macOS developers build this file through Docker.
 #
 # The builder runs on the build host's native platform and cross-compiles userspace
 # binaries for TARGETARCH. The eBPF object is bpfel and identical on every arch.
@@ -59,10 +59,11 @@ RUN set -eux; \
     cp target/bpfel-unknown-none/release/pertisk-ebpf /out/pertisk-ebpf; \
     if [ "$cross" = 0 ]; then /out/pertisk-agent --version && /out/pertiskctl --version; fi
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates iproute2 kmod util-linux \
-    && rm -rf /var/lib/apt/lists/*
+# Wolfi: glibc, patched continuously, multi-arch. The agent only executes ip, modprobe,
+# and mount; Debian slim carried hundreds of unfixed OS CVEs for packages it never uses.
+FROM cgr.dev/chainguard/wolfi-base:latest
+RUN apk upgrade --no-cache \
+    && apk add --no-cache iproute2 kmod mount ca-certificates-bundle
 COPY --from=builder /out/pertisk-agent /usr/bin/pertisk-agent
 COPY --from=builder /out/pertisk-cni /usr/bin/pertisk-cni
 COPY --from=builder /out/pertisk-cni /opt/cni/bin/pertisk-cni
