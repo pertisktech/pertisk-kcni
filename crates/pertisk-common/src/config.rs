@@ -165,3 +165,59 @@ impl Config {
         self.state_dir.join("peers.json")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::Config;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn restore_env(key: &str, original: Option<String>) {
+        if let Some(value) = original {
+            std::env::set_var(key, value);
+        } else {
+            std::env::remove_var(key);
+        }
+    }
+
+    #[test]
+    fn environment_overrides_paths_and_network_options() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let keys = [
+            "PERTISK_SOCKET",
+            "PERTISK_STATE_DIR",
+            "PERTISK_IPV6",
+            "PERTISK_CLUSTER_CIDR_V6",
+            "PERTISK_MASQUERADE",
+            "PERTISK_L2",
+        ];
+        let originals: Vec<_> = keys
+            .iter()
+            .map(|key| (*key, std::env::var(key).ok()))
+            .collect();
+
+        std::env::set_var("PERTISK_SOCKET", "/tmp/agent.sock");
+        std::env::set_var("PERTISK_STATE_DIR", "/tmp/state");
+        std::env::set_var("PERTISK_IPV6", "true");
+        std::env::set_var("PERTISK_CLUSTER_CIDR_V6", "fd00:244::/48");
+        std::env::set_var("PERTISK_MASQUERADE", "off");
+        std::env::set_var("PERTISK_L2", "yes");
+
+        let cfg = Config::from_env();
+
+        assert_eq!(cfg.socket_path, std::path::PathBuf::from("/tmp/agent.sock"));
+        assert_eq!(cfg.state_dir, std::path::PathBuf::from("/tmp/state"));
+        assert_eq!(cfg.ipam_path(), std::path::PathBuf::from("/tmp/state/ipam.json"));
+        assert_eq!(cfg.peers_path(), std::path::PathBuf::from("/tmp/state/peers.json"));
+        assert!(cfg.ipv6_enabled);
+        assert_eq!(cfg.cluster_cidr_v6, "fd00:244::/48");
+        assert!(!cfg.masquerade);
+        assert!(cfg.l2_announcements);
+
+        for (key, original) in originals {
+            restore_env(key, original);
+        }
+    }
+}
