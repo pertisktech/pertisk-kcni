@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use serde_json::Value;
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::peers::Peer;
@@ -300,170 +301,108 @@ pub fn spawn_watches(client: Client, node_name: String, state: SharedState) {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     });
-    let svc_client = client.clone();
-    let svc_state = state.clone();
-    tokio::spawn(async move {
-        loop {
-            if let Err(err) = watch_services(svc_client.clone(), svc_state.clone()).await {
-                warn!(error = %err, "service watch ended");
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    });
-    tokio::spawn(async move {
-        loop {
-            if let Err(err) = watch_policy(client.clone(), state.clone()).await {
-                warn!(error = %err, "policy watch ended");
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    });
-}
-
-async fn watch_policy(client: Client, state: SharedState) -> Result<()> {
-    crate::policy::sync_policy(&client, &state).await?;
-    let pods = client.get("/api/v1/pods").await?;
-    let namespaces = client.get("/api/v1/namespaces").await?;
-    let policies = client
-        .get("/apis/networking.k8s.io/v1/networkpolicies")
-        .await?;
-    let knp = client
-        .get_optional(&pertisk_api::network_policies_path())
-        .await?;
-    let kcnp = client
-        .get_optional(&pertisk_api::clusterwide_network_policies_path())
-        .await?;
-    let pod_rv = resource_version(&pods);
-    let ns_rv = resource_version(&namespaces);
-    let pol_rv = resource_version(&policies);
-    let client_b = client.clone();
-    let state_b = state.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(15)).await;
-            if let Err(err) = crate::policy::sync_policy(&client_b, &state_b).await {
-                warn!(error = %err, "policy resync failed");
-            }
-        }
-    });
-    spawn_policy_watch(
-        client.clone(),
-        state.clone(),
-        format!("/api/v1/pods?watch=true&resourceVersion={pod_rv}"),
-    );
-    spawn_policy_watch(
-        client.clone(),
-        state.clone(),
-        format!("/api/v1/namespaces?watch=true&resourceVersion={ns_rv}"),
-    );
-    if let Some(list) = knp {
-        spawn_policy_watch(
-            client.clone(),
-            state.clone(),
-            format!(
-                "{}?watch=true&resourceVersion={}",
-                pertisk_api::network_policies_path(),
-                resource_version(&list)
-            ),
-        );
-    }
-    if let Some(list) = kcnp {
-        spawn_policy_watch(
-            client.clone(),
-            state.clone(),
-            format!(
-                "{}?watch=true&resourceVersion={}",
-                pertisk_api::clusterwide_network_policies_path(),
-                resource_version(&list)
-            ),
-        );
-    }
-    watch_loop(
-        &client,
-        &format!("/apis/networking.k8s.io/v1/networkpolicies?watch=true&resourceVersion={pol_rv}"),
-        |_| {
-            let client = client.clone();
-            let state = state.clone();
+    let policy = {
+        let (client, state) = (client.clone(), state.clone());
+        spawn_resync("policy", move || {
+            let (client, state) = (client.clone(), state.clone());
             async move { crate::policy::sync_policy(&client, &state).await }
-        },
-    )
-    .await
+        })
+    };
+    let services = {
+        let (client, state) = (client.clone(), state.clone());
+        spawn_resync("service", move || {
+            let (client, state) = (client.clone(), state.clone());
+            async move { crate::services::sync_services(&client, &state).await }
+        })
+    };
+    for path in [
+        "/api/v1/pods".to_string(),
+        "/api/v1/namespaces".to_string(),
+        "/apis/networking.k8s.io/v1/networkpolicies".to_string(),
+        pertisk_api::network_policies_path(),
+        pertisk_api::clusterwide_network_policies_path(),
+    ] {
+        spawn_change_watch(client.clone(), path, vec![policy.clone()]);
+    }
+    for path in ["/api/v1/services", "/apis/discovery.k8s.io/v1/endpointslices"] {
+        spawn_change_watch(
+            client.clone(),
+            path.to_string(),
+            vec![services.clone(), policy.clone()],
+        );
+    }
 }
 
-fn spawn_policy_watch(client: Client, state: SharedState, path: String) {
+/// Policy and service syncs LIST every pod, namespace, policy, service and
+/// EndpointSlice in the cluster, and pod status changes every few seconds. So
+/// watch events only mark a sync dirty; one worker per kind runs it at most
+/// once per debounce window, plus a periodic safety resync.
+const RESYNC_DEBOUNCE: Duration = Duration::from_secs(1);
+const RESYNC_PERIOD: Duration = Duration::from_secs(15);
+
+fn spawn_resync<F, Fut>(what: &'static str, sync: F) -> mpsc::Sender<()>
+where
+    F: Fn() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<()>> + Send,
+{
+    let (dirty, mut pending) = mpsc::channel::<()>(1);
     tokio::spawn(async move {
         loop {
-            if let Err(err) = watch_loop(&client, &path, |_| {
-                let client = client.clone();
-                let state = state.clone();
-                async move { crate::policy::sync_policy(&client, &state).await }
-            })
-            .await
-            {
-                warn!(error = %err, path = %path, "policy watch ended");
+            if let Err(err) = sync().await {
+                warn!(error = %err, "{what} resync failed");
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::select! {
+                _ = pending.recv() => {}
+                _ = tokio::time::sleep(RESYNC_PERIOD) => {}
+            }
+            tokio::time::sleep(RESYNC_DEBOUNCE).await;
+            while pending.try_recv().is_ok() {}
+        }
+    });
+    dirty
+}
+
+fn mark(dirty: &[mpsc::Sender<()>]) {
+    for tx in dirty {
+        let _ = tx.try_send(());
+    }
+}
+
+/// List for a resourceVersion, then watch; the relist and every event mark
+/// `dirty`. Kinds the apiserver does not serve (CRD not installed) are retried
+/// slowly.
+fn spawn_change_watch(client: Client, path: String, dirty: Vec<mpsc::Sender<()>>) {
+    tokio::spawn(async move {
+        loop {
+            let wait = match change_watch(&client, &path, &dirty).await {
+                Ok(true) => Duration::from_secs(1),
+                Ok(false) => Duration::from_secs(30),
+                Err(err) => {
+                    warn!(error = %err, path = %path, "watch ended");
+                    Duration::from_secs(1)
+                }
+            };
+            tokio::time::sleep(wait).await;
         }
     });
 }
 
-async fn watch_services(client: Client, state: SharedState) -> Result<()> {
-    crate::services::sync_services(&client, &state).await?;
-    let services = client.get("/api/v1/services").await?;
-    let slices = client
-        .get("/apis/discovery.k8s.io/v1/endpointslices")
-        .await?;
-    let svc_rv = resource_version(&services);
-    let slice_rv = resource_version(&slices);
-    let client_b = client.clone();
-    let state_b = state.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(15)).await;
-            if let Err(err) = crate::services::sync_services(&client_b, &state_b).await {
-                warn!(error = %err, "service resync failed");
-            }
-            if let Err(err) = crate::policy::sync_policy(&client_b, &state_b).await {
-                warn!(error = %err, "policy resync after services failed");
-            }
-        }
-    });
-    let client_slice = client.clone();
-    let state_slice = state.clone();
-    tokio::spawn(async move {
-        loop {
-            if let Err(err) = watch_loop(
-                &client_slice,
-                &format!("/apis/discovery.k8s.io/v1/endpointslices?watch=true&resourceVersion={slice_rv}"),
-                |_| {
-                    let client = client_slice.clone();
-                    let state = state_slice.clone();
-                    async move {
-                        crate::services::sync_services(&client, &state).await?;
-                        crate::policy::sync_policy(&client, &state).await
-                    }
-                },
-            )
-            .await
-            {
-                warn!(error = %err, "endpointslice watch ended");
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    });
+async fn change_watch(client: &Client, path: &str, dirty: &[mpsc::Sender<()>]) -> Result<bool> {
+    let Some(list) = client.get_optional(path).await? else {
+        return Ok(false);
+    };
+    mark(dirty);
+    let rv = resource_version(&list);
     watch_loop(
-        &client,
-        &format!("/api/v1/services?watch=true&resourceVersion={svc_rv}"),
+        client,
+        &format!("{path}?watch=true&resourceVersion={rv}"),
         |_| {
-            let client = client.clone();
-            let state = state.clone();
-            async move {
-                crate::services::sync_services(&client, &state).await?;
-                crate::policy::sync_policy(&client, &state).await
-            }
+            mark(dirty);
+            std::future::ready(Ok(()))
         },
     )
-    .await
+    .await?;
+    Ok(true)
 }
 
 async fn watch_nodes(client: Client, node_name: String, state: SharedState) -> Result<()> {
