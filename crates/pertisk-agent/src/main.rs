@@ -3,6 +3,7 @@ mod cni_install;
 mod crd;
 mod health;
 mod k8s;
+mod k8s_h3;
 mod l2;
 mod lb;
 mod net;

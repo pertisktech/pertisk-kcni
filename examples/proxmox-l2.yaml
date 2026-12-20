@@ -1,0 +1,28 @@
+# Proxmox cluster replacement for examples/proxmox-old-cilium.yaml.
+#
+# The old IPv6 block (2405:9800:b900:cb67:...) is outside the nodes' on-link
+# /64, so the IPv6 VIP moves to 2405:9800:b901:194c::119. Point the AAAA
+# record for admin.rust.pertisk.com at it.
+apiVersion: kcni.pertisk.tech/v1alpha1
+kind: KcniLoadBalancerPool
+metadata:
+  name: default-pool
+spec:
+  cidrs:
+    - 10.1.1.119/32
+    - 2405:9800:b901:194c::119/128
+  autoAssign: true
+---
+apiVersion: kcni.pertisk.tech/v1alpha1
+kind: KcniL2AnnouncementPolicy
+metadata:
+  name: lan
+spec:
+  # The kubelet reports an announced IPv6 VIP as the node InternalIP, which
+  # breaks failover for hostNetwork backends. Keep the VIP on the ingress node
+  # until kubelets run with an explicit --node-ip.
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/hostname: k8s-rust-worker-1
+  interfaces:
+    - ^eth[0-9]+

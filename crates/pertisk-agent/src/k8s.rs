@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use futures::StreamExt;
+use bytes::Bytes;
 use serde_json::Value;
 use tracing::{info, warn};
 
@@ -17,6 +18,35 @@ const CA_PATH: &str = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
 pub struct Client {
     http: reqwest::Client,
     base: String,
+    h3: Option<Arc<crate::k8s_h3::H3>>,
+}
+
+enum Response {
+    Tcp(reqwest::Response),
+    H3(crate::k8s_h3::Response),
+}
+
+impl Response {
+    fn status(&self) -> reqwest::StatusCode {
+        match self {
+            Response::Tcp(resp) => resp.status(),
+            Response::H3(resp) => resp.status,
+        }
+    }
+
+    async fn text(self) -> String {
+        match self {
+            Response::Tcp(resp) => resp.text().await.unwrap_or_default(),
+            Response::H3(resp) => resp.text().await,
+        }
+    }
+
+    async fn chunk(&mut self) -> Result<Option<Bytes>> {
+        match self {
+            Response::Tcp(resp) => Ok(resp.chunk().await?),
+            Response::H3(resp) => resp.chunk().await,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -36,14 +66,73 @@ impl Client {
         } else {
             host
         };
+        let ca = std::fs::read(CA_PATH).ok();
         let mut builder = reqwest::Client::builder().use_rustls_tls();
-        if let Ok(ca) = std::fs::read(CA_PATH) {
-            builder = builder.add_root_certificate(reqwest::Certificate::from_pem(&ca)?);
+        if let Some(ca) = &ca {
+            builder = builder.add_root_certificate(reqwest::Certificate::from_pem(ca)?);
         }
+        // PERTISK_KUBE_HTTP3=false keeps every request on TCP.
+        let h3_enabled = !matches!(
+            std::env::var("PERTISK_KUBE_HTTP3").as_deref(),
+            Ok("0" | "false" | "FALSE" | "no" | "NO")
+        );
+        let h3 = if h3_enabled {
+            match port
+                .parse()
+                .map_err(anyhow::Error::from)
+                .and_then(|port| crate::k8s_h3::H3::new(&host, port, ca.as_deref()))
+            {
+                Ok(h3) => Some(Arc::new(h3)),
+                Err(err) => {
+                    warn!(error = %err, "HTTP/3 to apiserver disabled; using TCP");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         Ok(Self {
             http: builder.build()?,
             base: format!("https://{host}:{port}"),
+            h3,
         })
+    }
+
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        content_type: Option<&str>,
+        body: Option<Vec<u8>>,
+    ) -> Result<Response> {
+        let token = read_token()?;
+        let body = body.map(Bytes::from);
+        if let Some(h3) = &self.h3 {
+            if let Some(result) = h3
+                .request(&method, path, &token, content_type, body.clone())
+                .await
+            {
+                return Ok(Response::H3(
+                    result.with_context(|| format!("{method} {path}"))?,
+                ));
+            }
+        }
+        let mut request = self
+            .http
+            .request(method.clone(), format!("{}{path}", self.base))
+            .bearer_auth(token);
+        if let Some(content_type) = content_type {
+            request = request.header("Content-Type", content_type);
+        }
+        if let Some(body) = body {
+            request = request.body(body);
+        }
+        Ok(Response::Tcp(
+            request
+                .send()
+                .await
+                .with_context(|| format!("{method} {path}"))?,
+        ))
     }
 
     async fn get_inner(&self, path: &str) -> Result<Value> {
@@ -54,16 +143,9 @@ impl Client {
     }
 
     pub async fn get_optional(&self, path: &str) -> Result<Option<Value>> {
-        let token = read_token()?;
-        let resp = self
-            .http
-            .get(format!("{}{path}", self.base))
-            .bearer_auth(token)
-            .send()
-            .await
-            .with_context(|| format!("GET {path}"))?;
+        let resp = self.send(reqwest::Method::GET, path, None, None).await?;
         let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
+        let body = resp.text().await;
         if status.as_u16() == 404 {
             return Ok(None);
         }
@@ -94,19 +176,12 @@ impl Client {
     }
 
     pub async fn delete(&self, path: &str) -> Result<()> {
-        let token = read_token()?;
-        let resp = self
-            .http
-            .delete(format!("{}{path}", self.base))
-            .bearer_auth(token)
-            .send()
-            .await
-            .with_context(|| format!("DELETE {path}"))?;
+        let resp = self.send(reqwest::Method::DELETE, path, None, None).await?;
         let status = resp.status();
         if status.as_u16() == 404 || status.is_success() {
             return Ok(());
         }
-        let body = resp.text().await.unwrap_or_default();
+        let body = resp.text().await;
         anyhow::bail!("DELETE {path} failed: {status} {body}");
     }
 
@@ -117,18 +192,16 @@ impl Client {
         body: &Value,
         content_type: &str,
     ) -> Result<Value> {
-        let token = read_token()?;
         let resp = self
-            .http
-            .request(method.clone(), format!("{}{path}", self.base))
-            .bearer_auth(token)
-            .header("Content-Type", content_type)
-            .json(body)
-            .send()
-            .await
-            .with_context(|| format!("{method} {path}"))?;
+            .send(
+                method.clone(),
+                path,
+                Some(content_type),
+                Some(serde_json::to_vec(body)?),
+            )
+            .await?;
         let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
+        let text = resp.text().await;
         if !status.is_success() {
             anyhow::bail!("{method} {path} failed: {status} {text}");
         }
@@ -478,21 +551,15 @@ where
     F: FnMut(Value) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
 {
-    let token = read_token()?;
-    let resp = client
-        .http
-        .get(format!("{}{path}", client.base))
-        .bearer_auth(token)
-        .send()
+    let mut resp = client
+        .send(reqwest::Method::GET, path, None, None)
         .await
         .with_context(|| format!("WATCH {path}"))?;
     if !resp.status().is_success() {
         anyhow::bail!("WATCH {path} failed: {}", resp.status());
     }
-    let mut stream = resp.bytes_stream();
     let mut buf = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
+    while let Some(chunk) = resp.chunk().await? {
         buf.extend_from_slice(&chunk);
         while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
             let line = buf.drain(..=pos).collect::<Vec<_>>();

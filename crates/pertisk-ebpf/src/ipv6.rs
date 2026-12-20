@@ -654,7 +654,7 @@ fn rewrite_ip6(
         let mut i = 0usize;
         while i < 4 {
             let old = unsafe {
-                u32::from_be_bytes([
+                u32::from_ne_bytes([
                     *(*scratch).nat_old_ip.as_ptr().add(i * 4),
                     *(*scratch).nat_old_ip.as_ptr().add(i * 4 + 1),
                     *(*scratch).nat_old_ip.as_ptr().add(i * 4 + 2),
@@ -662,7 +662,7 @@ fn rewrite_ip6(
                 ])
             };
             let new = unsafe {
-                u32::from_be_bytes([
+                u32::from_ne_bytes([
                     *(*scratch).nat_new_ip.as_ptr().add(i * 4),
                     *(*scratch).nat_new_ip.as_ptr().add(i * 4 + 1),
                     *(*scratch).nat_new_ip.as_ptr().add(i * 4 + 2),
