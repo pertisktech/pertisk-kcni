@@ -209,8 +209,14 @@ mod tests {
 
         assert_eq!(cfg.socket_path, std::path::PathBuf::from("/tmp/agent.sock"));
         assert_eq!(cfg.state_dir, std::path::PathBuf::from("/tmp/state"));
-        assert_eq!(cfg.ipam_path(), std::path::PathBuf::from("/tmp/state/ipam.json"));
-        assert_eq!(cfg.peers_path(), std::path::PathBuf::from("/tmp/state/peers.json"));
+        assert_eq!(
+            cfg.ipam_path(),
+            std::path::PathBuf::from("/tmp/state/ipam.json")
+        );
+        assert_eq!(
+            cfg.peers_path(),
+            std::path::PathBuf::from("/tmp/state/peers.json")
+        );
         assert!(cfg.ipv6_enabled);
         assert_eq!(cfg.cluster_cidr_v6, "fd00:244::/48");
         assert!(!cfg.masquerade);

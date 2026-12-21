@@ -60,7 +60,10 @@ impl H3 {
     /// `host` must name the apiserver certificate (an IP SAN works).
     pub fn new(host: &str, port: u16, ca_pem: Option<&[u8]>) -> Result<Self> {
         let ip = host.trim_start_matches('[').trim_end_matches(']');
-        let addr = SocketAddr::new(ip.parse().context("KUBERNETES_SERVICE_HOST is not an IP")?, port);
+        let addr = SocketAddr::new(
+            ip.parse().context("KUBERNETES_SERVICE_HOST is not an IP")?,
+            port,
+        );
         Ok(Self {
             addr,
             host: ip.to_string(),
@@ -120,7 +123,13 @@ impl H3 {
         )
     }
 
-    fn head(&self, method: &Method, path: &str, token: &str, content_type: Option<&str>) -> Result<Request<()>> {
+    fn head(
+        &self,
+        method: &Method,
+        path: &str,
+        token: &str,
+        content_type: Option<&str>,
+    ) -> Result<Request<()>> {
         let authority = if self.host.contains(':') {
             format!("[{}]:{}", self.host, self.addr.port())
         } else {
@@ -180,10 +189,12 @@ impl H3 {
         let mut config = quinn::ClientConfig::new(self.tls.clone());
         config.transport_config(Arc::new(transport_config()));
         endpoint.set_default_client_config(config);
-        let connection = tokio::time::timeout(HANDSHAKE_TIMEOUT, endpoint.connect(self.addr, &self.host)?)
-            .await
-            .context("QUIC handshake timed out")??;
-        let (mut driver, send) = h3::client::new(h3_quinn::Connection::new(connection.clone())).await?;
+        let connection =
+            tokio::time::timeout(HANDSHAKE_TIMEOUT, endpoint.connect(self.addr, &self.host)?)
+                .await
+                .context("QUIC handshake timed out")??;
+        let (mut driver, send) =
+            h3::client::new(h3_quinn::Connection::new(connection.clone())).await?;
         tokio::spawn(async move {
             let _ = futures::future::poll_fn(|cx| driver.poll_close(cx)).await;
             drop(endpoint);
@@ -215,7 +226,9 @@ fn transport_config() -> quinn::TransportConfig {
     // Server idle timeout is 45s; keep-alives keep idle watches open.
     transport.keep_alive_interval(Some(Duration::from_secs(10)));
     transport.max_idle_timeout(Some(
-        Duration::from_secs(30).try_into().expect("30s fits IdleTimeout"),
+        Duration::from_secs(30)
+            .try_into()
+            .expect("30s fits IdleTimeout"),
     ));
     transport.stream_receive_window(quinn::VarInt::from_u32(8 * 1024 * 1024));
     transport.receive_window(quinn::VarInt::from_u32(32 * 1024 * 1024));
@@ -231,11 +244,22 @@ mod tests {
     fn request_head_targets_the_service_host_with_bearer_auth() {
         let h3 = H3::new("10.1.1.12", 6443, None).unwrap();
         let head = h3
-            .head(&Method::PATCH, "/api/v1/nodes/n1", "tok", Some("application/merge-patch+json"))
+            .head(
+                &Method::PATCH,
+                "/api/v1/nodes/n1",
+                "tok",
+                Some("application/merge-patch+json"),
+            )
             .unwrap();
-        assert_eq!(head.uri().to_string(), "https://10.1.1.12:6443/api/v1/nodes/n1");
+        assert_eq!(
+            head.uri().to_string(),
+            "https://10.1.1.12:6443/api/v1/nodes/n1"
+        );
         assert_eq!(head.headers()["authorization"], "Bearer tok");
-        assert_eq!(head.headers()["content-type"], "application/merge-patch+json");
+        assert_eq!(
+            head.headers()["content-type"],
+            "application/merge-patch+json"
+        );
 
         let v6 = H3::new("[fd00::1]", 6443, None).unwrap();
         let head = v6.head(&Method::GET, "/version", "tok", None).unwrap();

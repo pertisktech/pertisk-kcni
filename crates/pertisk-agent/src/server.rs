@@ -165,13 +165,24 @@ pub async fn serve(cfg: Config) -> Result<()> {
         });
     }
 
+    tokio::spawn(async {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
+        loop {
+            tick.tick().await;
+            let fixed = net::enforce_iface_sysctls();
+            if !fixed.is_empty() {
+                warn!(ifaces = ?fixed, "restored rp_filter=0/accept_local=1 overwritten by host sysctl");
+            }
+        }
+    });
+
     loop {
         let (stream, _) = listener.accept().await?;
         let state = Arc::clone(&state);
         let hub = Arc::clone(&hub);
         tokio::spawn(async move {
             if let Err(err) = handle_client(stream, state, hub).await {
-                error!(error = %err, "client error");
+                error!(error = format!("{err:#}"), "client error");
             }
         });
     }
@@ -326,8 +337,16 @@ async fn handle_client(stream: UnixStream, state: SharedState, hub: Arc<Hub>) ->
     if !peer_is_root(&stream) {
         anyhow::bail!("refusing non-root client on agent socket");
     }
-    stream.readable().await?;
-    let (first, netns_fd) = recv_line_and_fd(stream.as_raw_fd())?;
+    let (first, netns_fd) = loop {
+        stream.readable().await?;
+        match stream.try_io(tokio::io::Interest::READABLE, || {
+            recv_line_and_fd(stream.as_raw_fd())
+        }) {
+            Ok(v) => break v,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => continue,
+            Err(err) => return Err(anyhow::Error::from(err).context("recv agent request")),
+        }
+    };
     if first.trim().is_empty() {
         anyhow::bail!("empty agent request");
     }
@@ -366,21 +385,21 @@ async fn handle_client(stream: UnixStream, state: SharedState, hub: Arc<Hub>) ->
     Ok(())
 }
 
-fn recv_line_and_fd(fd: RawFd) -> Result<(String, Option<OwnedFd>)> {
+fn recv_line_and_fd(fd: RawFd) -> std::io::Result<(String, Option<OwnedFd>)> {
     use nix::sys::socket::{recvmsg, ControlMessageOwned, MsgFlags};
-    use std::io::IoSliceMut;
+    use std::io::{Error, ErrorKind, IoSliceMut};
 
     let mut buf = vec![0u8; 65536];
     let mut cmsg = nix::cmsg_space!([RawFd; 1]);
     let (nbytes, netns_fd) = {
         let mut iov = [IoSliceMut::new(&mut buf)];
-        let msg = recvmsg::<()>(fd, &mut iov, Some(&mut cmsg), MsgFlags::empty())
-            .context("recv agent request")?;
+        let msg =
+            recvmsg::<()>(fd, &mut iov, Some(&mut cmsg), MsgFlags::empty()).map_err(Error::from)?;
         if msg.bytes == 0 {
-            anyhow::bail!("agent client closed");
+            return Err(Error::new(ErrorKind::UnexpectedEof, "agent client closed"));
         }
         let mut netns_fd = None;
-        for cmsg in msg.cmsgs().context("decode SCM_RIGHTS")? {
+        for cmsg in msg.cmsgs().map_err(Error::from)? {
             if let ControlMessageOwned::ScmRights(fds) = cmsg {
                 if let Some(raw) = fds.first().copied() {
                     netns_fd = Some(unsafe { OwnedFd::from_raw_fd(raw) });

@@ -324,7 +324,10 @@ pub fn spawn_watches(client: Client, node_name: String, state: SharedState) {
     ] {
         spawn_change_watch(client.clone(), path, vec![policy.clone()]);
     }
-    for path in ["/api/v1/services", "/apis/discovery.k8s.io/v1/endpointslices"] {
+    for path in [
+        "/api/v1/services",
+        "/apis/discovery.k8s.io/v1/endpointslices",
+    ] {
         spawn_change_watch(
             client.clone(),
             path.to_string(),

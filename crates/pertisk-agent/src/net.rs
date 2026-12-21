@@ -2,10 +2,10 @@
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{
-    add_vip, default_uplink, del_vip, delete_peer_route, ensure_overlay, find_pod_mac,
-    iface_has_ipv4_in_netns, iface_has_ipv6_in_netns, iface_ipv4, iface_ipv6, iface_mac,
-    iface_mac_in_netns, iface_mtu, link_index, list_host_veths, masq_ifaces, replace_peer_route,
-    send_garp, send_unsolicited_na, setup_veth, teardown_veth,
+    add_vip, default_uplink, del_vip, delete_peer_route, enforce_iface_sysctls, ensure_overlay,
+    find_pod_mac, iface_has_ipv4_in_netns, iface_has_ipv6_in_netns, iface_ipv4, iface_ipv6,
+    iface_mac, iface_mac_in_netns, iface_mtu, link_index, list_host_veths, masq_ifaces,
+    replace_peer_route, send_garp, send_unsolicited_na, setup_veth, teardown_veth,
 };
 
 #[cfg(not(target_os = "linux"))]
@@ -59,6 +59,11 @@ pub async fn iface_mac_in_netns(
 #[cfg(not(target_os = "linux"))]
 pub async fn find_pod_mac(_ip: Ipv4Addr, _ifname: &str) -> Result<[u8; 6]> {
     anyhow::bail!("pod MAC lookup requires Linux")
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn enforce_iface_sysctls() -> Vec<String> {
+    Vec::new()
 }
 
 #[cfg(not(target_os = "linux"))]

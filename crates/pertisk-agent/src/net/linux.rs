@@ -857,6 +857,39 @@ fn install_proxy_ndp6(iface: &str, gateway: Ipv6Addr) -> Result<()> {
     Ok(())
 }
 
+/// Re-applies rp_filter=0 and accept_local=1 on pertisk-owned interfaces.
+/// systemd-udevd runs systemd-sysctl for every new link, and distro defaults
+/// such as `net.ipv4.conf.*.rp_filter = 1` can land after the agent's own
+/// write, which makes strict reverse-path filtering drop overlay traffic.
+/// Returns the interfaces that had drifted.
+pub fn enforce_iface_sysctls() -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir("/proc/sys/net/ipv4/conf") else {
+        return Vec::new();
+    };
+    let mut fixed = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with(OVERLAY_IFACE)
+            || name == HOST_DUMMY
+            || name.starts_with(IFACE_PREFIX))
+        {
+            continue;
+        }
+        let mut drifted = false;
+        for (key, want) in [("rp_filter", "0"), ("accept_local", "1")] {
+            let path = format!("/proc/sys/net/ipv4/conf/{name}/{key}");
+            let current = std::fs::read_to_string(&path).unwrap_or_default();
+            if current.trim() != want && write_sysctl(&path, want).is_ok() {
+                drifted = true;
+            }
+        }
+        if drifted {
+            fixed.push(name);
+        }
+    }
+    fixed
+}
+
 fn disable_rp_filter(iface: &str) -> Result<()> {
     write_sysctl(&format!("/proc/sys/net/ipv4/conf/{iface}/rp_filter"), "0")
 }
