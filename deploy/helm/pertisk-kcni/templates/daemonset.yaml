@@ -18,7 +18,6 @@ spec:
     metadata:
       labels:
         {{- include "pertisk-kcni.labels" . | nindent 8 }}
-        app.kubernetes.io/name: {{ include "pertisk-kcni.name" . }}
     spec:
       hostNetwork: true
       hostPID: true

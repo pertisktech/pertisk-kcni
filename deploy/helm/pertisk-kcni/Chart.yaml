@@ -2,8 +2,8 @@ apiVersion: v2
 name: pertisk-kcni
 description: Lightweight Kubernetes CNI in Rust with an Aya eBPF data plane
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.1.5
+appVersion: "0.1.5"
 home: https://github.com/pertisktech/pertisk-kcni
 sources:
   - https://github.com/pertisktech/pertisk-kcni
