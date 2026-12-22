@@ -11,7 +11,8 @@ Start here:
 5. [Dual-stack design](./dual-stack-design.md) — IPv4/IPv6 Pods and Services
 6. [L2 LoadBalancer design](./l2-lb-design.md) — announce LoadBalancer IPs with ARP/NDP
 7. [Helm install design](./helm-design.md) — chart layout, values, install, upgrade, uninstall
-8. [Phase files](#phases) — executable task checklists
+8. [Flow observability and admin UI design](./flow-ui-design.md) — Hubble/Kiali-style flows, service map, relay, UI
+9. [Phase files](#phases) — executable task checklists
 
 ## How to use these files
 
@@ -40,5 +41,6 @@ Start here:
 | 13 | [phase-13-dual-stack.md](./phase-13-dual-stack.md) | IPv4/IPv6 dual-stack Pods and Services |
 | 14 | [phase-14-l2-lb.md](./phase-14-l2-lb.md) | LoadBalancer VIP allocation and L2 ARP/NDP announcement |
 | 15 | [phase-15-release.md](./phase-15-release.md) | Docker image push and Helm chart publish |
+| 16 | [phase-16-flow-ui.md](./phase-16-flow-ui.md) | Flow tracking, service map, and admin UI |
 
 MVP is complete when Phases 0–8 exit criteria all pass on a two-node kind cluster.

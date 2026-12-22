@@ -159,3 +159,17 @@ Design: [l2-lb-design.md](./l2-lb-design.md)
 - [x] Keep registry passwords in env/CI, not in git
 
 File: [phase-15-release.md](./phase-15-release.md)
+
+## Phase 16 — Flow observability and admin UI
+
+- [ ] Confirm UI stack, agent↔relay transport, auth, and Kiali-compatible metrics scope
+- [ ] `FlowEvent` ABI, `FLOW_TRACK` and `FLOW_STATS` maps, IPv4 and IPv6 emit points (ABI 12)
+- [ ] Agent `FlowHub`, IP → identity index, edge aggregation, `pertiskctl flows`
+- [ ] Agent flow API with relay authentication; address in `KcniNode.status`
+- [ ] `pertisk-relay`: fan-in, filters, service graph, REST + SSE, per-namespace RBAC
+- [ ] UI from the `designs/spanline` template as a static SPA: overview, service map, flows, traffic, nodes, Services/VIPs, drops & policy, cluster, workload health
+- [ ] Helm `flows.*`, `relay.*`, `ui.*` (off by default), RBAC, Ingress, Grafana dashboard
+- [ ] Kind lab for allowed, denied, IPv6, and VIP flows; throughput budget check
+
+File: [phase-16-flow-ui.md](./phase-16-flow-ui.md)  
+Design: [flow-ui-design.md](./flow-ui-design.md)

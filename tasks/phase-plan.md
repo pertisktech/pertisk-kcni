@@ -21,6 +21,7 @@ MVP = Phases 0–8. Observability starts earlier as logs and counters, then land
                                                          └─ 13 Dual-stack
                                                               └─ 14 L2 LoadBalancer
                                                                    └─ 15 Image + chart publish
+                                                                        └─ 16 Flow observability + admin UI
 ```
 
 ## Phase overview
@@ -43,6 +44,7 @@ MVP = Phases 0–8. Observability starts earlier as logs and counters, then land
 | 13. Dual-stack | IPv4 and IPv6 Pods and Services | Dual-stack kind: both families ping; dual-stack ClusterIP works | 8; CRD status fields after 12 |
 | 14. L2 LoadBalancer | VIP on the LAN via ARP/NDP | Client reaches LoadBalancer VIP; leader failover works | 7, 12; IPv6 VIP after 13 |
 | 15. Release | Image and chart published | Image pullable from `registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni`; chart listed on `charts.tools.thaidevops.co` | 1 for Dockerfile; 6 for first cluster-ready publish |
+| 16. Flow UI | Flows and service map in a browser | Kind lab service map is correct; denied flow shows policy and reason; flows off adds no datapath cost | 9, 12, 13, 14, 15 |
 
 ## Phase details
 
@@ -140,6 +142,12 @@ Build the Linux runtime image, push `registry.tools.thaidevops.co/pertisk-tech/p
 
 **Exit:** the image is pullable; `helm search repo pertisk/pertisk-kcni` shows the version; install from the chart repo starts the DaemonSet.
 
+### Phase 16 — Flow observability and admin UI
+
+Export L3/L4 flow events and per-flow counters from eBPF, label them with Pod, workload, Service, and node identity in the agent, fan them in through `pertisk-relay`, and show flows, drops, a namespace service map, and Service/VIP state in a read-only UI. Comparable to Hubble UI for flows and Kiali for workload health, without sidecars or L7. Design: [flow-ui-design.md](./flow-ui-design.md). Tasks: [phase-16-flow-ui.md](./phase-16-flow-ui.md).
+
+**Exit:** the kind lab service map is correct; a NetworkPolicy deny shows its policy and reason; `flows.enabled=false` adds no datapath cost.
+
 ## Suggested MVP test matrix
 
 | Test | Phase |
@@ -168,4 +176,5 @@ Build the Linux runtime image, push `registry.tools.thaidevops.co/pertisk-tech/p
 - [L2 LoadBalancer design](./l2-lb-design.md)
 - [Helm install design](./helm-design.md)
 - [Phase 15 release](./phase-15-release.md)
+- [Flow observability and admin UI design](./flow-ui-design.md)
 - [Task index](./README.md)
