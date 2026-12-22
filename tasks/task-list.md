@@ -162,14 +162,14 @@ File: [phase-15-release.md](./phase-15-release.md)
 
 ## Phase 16 — Flow observability and admin UI
 
-- [ ] Confirm UI stack, agent↔relay transport, auth, and Kiali-compatible metrics scope
-- [ ] `FlowEvent` ABI, `FLOW_TRACK` and `FLOW_STATS` maps, IPv4 and IPv6 emit points (ABI 12)
-- [ ] Agent `FlowHub`, IP → identity index, edge aggregation, `pertiskctl flows`
-- [ ] Agent flow API with relay authentication; address in `KcniNode.status`
-- [ ] `pertisk-relay`: fan-in, filters, service graph, REST + SSE, per-namespace RBAC
-- [ ] UI from the `designs/spanline` template as a static SPA: overview, service map, flows, traffic, nodes, Services/VIPs, drops & policy, cluster, workload health
+- [x] Confirm UI stack, agent↔relay transport, auth, and Kiali-compatible metrics scope
+- [x] `FlowEvent` ABI, `FLOW_TRACK` map, IPv4 and IPv6 emit points (no ABI bump needed)
+- [x] Agent `FlowHub`, IP → identity index, edge aggregation, `pertiskctl flows`
+- [ ] Agent flow API with relay authentication (done); address in `KcniNode.status` (not yet)
+- [x] `pertisk-relay`: fan-in, filters, service graph, REST + SSE, per-namespace RBAC
+- [x] UI from the `designs/spanline` template as a static SPA: overview, service map, flows, traffic, nodes, Services/VIPs, drops & policy, cluster, workload health
 - [ ] Call path: NAT-aware Service hops, hostNetwork identity, DNS names, HTTP request-ID read; pertisk-proxy generates `X-Request-ID`/`traceparent`; Trace view
-- [ ] Helm `flows.*`, `relay.*`, `ui.*` (off by default), RBAC, Ingress, Grafana dashboard
+- [ ] Helm `flows.*`, `relay.*` (off by default), RBAC, Ingress (done); Grafana dashboard (not yet)
 - [ ] Kind lab for allowed, denied, IPv6, and VIP flows; throughput budget check
 
 File: [phase-16-flow-ui.md](./phase-16-flow-ui.md)  

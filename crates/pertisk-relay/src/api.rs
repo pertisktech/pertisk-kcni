@@ -489,10 +489,10 @@ async fn traffic(
     let access = caller(&app, &headers).await?;
     let by_workload = q.group.as_deref() == Some("workload");
     let scope = q.scope(&access, &app.store);
-    Ok(Json(
-        app.store
-            .with(|inner| graph::traffic(inner, &scope, by_workload)),
-    ))
+    let inv = inventory(&app);
+    Ok(Json(app.store.with(|inner| {
+        graph::traffic(inner, &inv, &scope, by_workload)
+    })))
 }
 
 #[derive(Serialize)]

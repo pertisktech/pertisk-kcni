@@ -186,12 +186,14 @@ ui:
 - `flows.enabled=true`: one LRU lookup and one per-CPU counter update per packet, plus one ring write per new flow, drop, or FIN/RST. Target under 5% throughput loss on the existing `iperf3` lab, and no packet-path regression for established flows.
 - The ring is lossy by design. Lost-event counters are exported and shown in the UI.
 
-## Decisions to confirm
+## Decisions
 
-1. UI base is the `spanline` template (React 19, TanStack, Tailwind 4). Confirm the template license allows shipping it inside the published image and chart; its documentation lists only font and icon licenses.
-2. Agent↔relay transport: gRPC with protobuf (Hubble-like, typed) or HTTP/2 + newline JSON (matches the existing RPC style, fewer dependencies).
-3. Auth for v1: OIDC via an external proxy (oauth2-proxy) or Kubernetes token login in the relay.
-4. Whether to also emit Istio-compatible metric names so an existing Kiali can read them.
+1. UI base is the `spanline` template (React 19, TanStack, Tailwind 4), built as a static SPA and served by the relay. **Still open:** confirm the template license allows shipping it inside the published image and chart; its documentation lists only font and icon licenses.
+2. Agent↔relay transport: HTTP/1.1 + JSON with keep-alive. The relay polls `/v1/flows` (by sequence number), `/v1/edges`, and `/v1/status` on each agent. This keeps the agent dependency-free and matches the existing JSON RPC style; gRPC streaming can replace polling later without changing the relay API.
+3. Auth for v1: Kubernetes token login in the relay. The token is checked with TokenReview, exchanged for an HttpOnly `SameSite=Strict` session cookie, and namespace visibility comes from SubjectAccessReview `list pods`. Agents accept only the relay ServiceAccount through TokenReview. OIDC can sit in front through oauth2-proxy on the Ingress.
+4. Istio-compatible metric names for Kiali are out of scope for v1.
+5. Identity enrichment (Pod, workload, Service, node, world) happens in the relay from its own inventory, so flow records from agents stay small and identities are consistent across nodes.
+6. No `MAP_ABI_VERSION` bump: the flow maps are new pins and no existing map value changed.
 
 ## Non-goals for v1
 

@@ -26,6 +26,15 @@ pub fn node_id(id: &Identity) -> String {
     }
 }
 
+/// Samples are named at ingest; an address that was unknown then (a Pod newer
+/// than the inventory snapshot) is named again with the current inventory.
+fn fresh(id: &Identity, inv: &Inventory, port: Option<u16>) -> Identity {
+    match (id.kind.as_str(), id.ip.parse()) {
+        ("world", Ok(ip)) => inv.identify(ip, port),
+        _ => id.clone(),
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct GraphNode {
     pub id: String,
@@ -151,7 +160,8 @@ pub fn build(inner: &Inner, inv: &Inventory, scope: &Scope) -> Graph {
         f(edges.entry((ida, idb)).or_default());
     };
     for s in inner.samples.iter().filter(|s| s.ts_ms >= cutoff) {
-        let mut ids = vec![&s.src, &s.dst];
+        let (src, dst) = (fresh(&s.src, inv, None), fresh(&s.dst, inv, Some(s.dport)));
+        let mut ids = vec![&src, &dst];
         ids.extend(s.svc.as_ref());
         if !scope.admits(&ids) {
             continue;
@@ -165,11 +175,11 @@ pub fn build(inner: &Inner, inv: &Inventory, scope: &Scope) -> Graph {
             e.ports.insert(s.dport);
         };
         match &s.svc {
-            Some(svc) if node_id(svc) != node_id(&s.dst) => {
-                hop(&s.src, svc, &add);
-                hop(svc, &s.dst, &add);
+            Some(svc) if node_id(svc) != node_id(&dst) => {
+                hop(&src, svc, &add);
+                hop(svc, &dst, &add);
             }
-            _ => hop(&s.src, &s.dst, &add),
+            _ => hop(&src, &dst, &add),
         }
     }
     for f in inner
@@ -372,7 +382,7 @@ pub struct Traffic {
     pub series: Vec<TrafficPoint>,
 }
 
-pub fn traffic(inner: &Inner, scope: &Scope, by_workload: bool) -> Traffic {
+pub fn traffic(inner: &Inner, inv: &Inventory, scope: &Scope, by_workload: bool) -> Traffic {
     let cutoff = scope.cutoff();
     let key = |id: &Identity| -> Option<(String, String, Option<String>)> {
         let ns = id.namespace.clone()?;
@@ -405,12 +415,13 @@ pub fn traffic(inner: &Inner, scope: &Scope, by_workload: bool) -> Traffic {
         }
     };
     for s in inner.samples.iter().filter(|s| s.ts_ms >= cutoff) {
-        touch(&s.src, &s.dst, &|r| {
+        let (src, dst) = (fresh(&s.src, inv, None), fresh(&s.dst, inv, Some(s.dport)));
+        touch(&src, &dst, &|r| {
             r.tx_bytes += s.tx_bytes;
             r.rx_bytes += s.rx_bytes;
             r.flows += s.flows;
         });
-        touch(&s.dst, &s.src, &|r| {
+        touch(&dst, &src, &|r| {
             r.tx_bytes += s.rx_bytes;
             r.rx_bytes += s.tx_bytes;
             r.flows += s.flows;
@@ -599,7 +610,7 @@ mod tests {
             now_ms: 100_000,
             window_ms: 100_000,
         };
-        let t = store.with(|inner| traffic(inner, &scope, true));
+        let t = store.with(|inner| traffic(inner, &fixture(), &scope, true));
         let db = t.rows.iter().find(|r| r.key == "shop/db").unwrap();
         assert_eq!((db.tx_bytes, db.rx_bytes, db.peers), (2000, 8000, 1));
         assert_eq!(t.series.iter().map(|p| p.bytes).sum::<u64>(), 10_000);

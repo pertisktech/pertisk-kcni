@@ -29,6 +29,7 @@ const DRAIN_EVERY: Duration = Duration::from_secs(5);
 const PAGE_DEFAULT: usize = 2000;
 const PAGE_MAX: usize = 10000;
 const AUTH_CACHE: Duration = Duration::from_secs(60);
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct EdgeAgg {
@@ -422,25 +423,40 @@ async fn serve_api(hub: Arc<Hub>, flows: Arc<FlowHub>, cfg: FlowConfig) -> Resul
     loop {
         let (mut stream, peer) = listener.accept().await?;
         let (hub, flows, auth) = (Arc::clone(&hub), Arc::clone(&flows), Arc::clone(&auth));
+        // Keep-alive: the relay polls every second, and a new connection per poll
+        // would make the relay's own traffic dominate the flow log.
         tokio::spawn(async move {
-            let raw = crate::health::read_headers(&mut stream).await;
-            let req = HttpRequest::parse(&raw);
-            let (status, body) = if req.path == "/healthz" {
-                ("200 OK", "ok\n".to_string())
-            } else {
-                match auth.check(&hub, req.bearer.as_deref()).await {
-                    Err(status) => (status, json!({"error": status}).to_string()),
-                    Ok(()) => route(&req, &hub, &flows).await,
+            loop {
+                let raw = match tokio::time::timeout(
+                    KEEPALIVE_IDLE,
+                    crate::health::read_headers(&mut stream),
+                )
+                .await
+                {
+                    Ok(raw) if !raw.is_empty() => raw,
+                    _ => break,
+                };
+                let req = HttpRequest::parse(&raw);
+                let (status, body) = if req.path == "/healthz" {
+                    ("200 OK", "ok\n".to_string())
+                } else {
+                    match auth.check(&hub, req.bearer.as_deref()).await {
+                        Err(status) => (status, json!({"error": status}).to_string()),
+                        Ok(()) => route(&req, &hub, &flows).await,
+                    }
+                };
+                if status != "200 OK" {
+                    warn!(%peer, path = %req.path, status, "flow API request rejected");
                 }
-            };
-            if status != "200 OK" {
-                warn!(%peer, path = %req.path, status, "flow API request rejected");
+                let connection = if req.close { "close" } else { "keep-alive" };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n{body}",
+                    body.len()
+                );
+                if stream.write_all(resp.as_bytes()).await.is_err() || req.close {
+                    break;
+                }
             }
-            let resp = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(resp.as_bytes()).await;
             let _ = stream.shutdown().await;
         });
     }
@@ -470,35 +486,39 @@ struct HttpRequest {
     path: String,
     query: Vec<(String, String)>,
     bearer: Option<String>,
+    /// The client asked to close, or speaks HTTP/1.0 (no default keep-alive).
+    close: bool,
 }
 
 impl HttpRequest {
     fn parse(raw: &str) -> Self {
         let mut lines = raw.lines();
-        let target = lines
-            .next()
-            .and_then(|line| line.split_whitespace().nth(1))
-            .unwrap_or("/");
+        let mut first = lines.next().unwrap_or_default().split_whitespace();
+        let target = first.nth(1).unwrap_or("/");
+        let mut close = first.next() != Some("HTTP/1.1");
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let query = query
             .split('&')
             .filter_map(|kv| kv.split_once('='))
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        let bearer = lines.find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            if !name.trim().eq_ignore_ascii_case("authorization") {
-                return None;
+        let mut bearer = None;
+        for line in lines {
+            let Some((name, value)) = line.split_once(':') else {
+                continue;
+            };
+            let (name, value) = (name.trim(), value.trim());
+            if name.eq_ignore_ascii_case("authorization") {
+                bearer = value.strip_prefix("Bearer ").map(|t| t.trim().to_string());
+            } else if name.eq_ignore_ascii_case("connection") {
+                close = value.eq_ignore_ascii_case("close");
             }
-            value
-                .trim()
-                .strip_prefix("Bearer ")
-                .map(|t| t.trim().to_string())
-        });
+        }
         Self {
             path: path.to_string(),
             query,
             bearer,
+            close,
         }
     }
 
@@ -759,6 +779,9 @@ mod tests {
         assert_eq!(req.query_u64("since"), Some(42));
         assert_eq!(req.query_u64("limit"), Some(10));
         assert_eq!(req.bearer.as_deref(), Some("abc.def"));
+        assert!(!req.close);
+        assert!(HttpRequest::parse("GET / HTTP/1.1\r\nConnection: close\r\n\r\n").close);
+        assert!(HttpRequest::parse("GET / HTTP/1.0\r\n\r\n").close);
     }
 
     #[test]

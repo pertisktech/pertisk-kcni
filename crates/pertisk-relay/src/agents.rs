@@ -64,6 +64,8 @@ pub fn spawn(
 ) {
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
+        // Below the agent's 90s keep-alive so a pooled socket is never reused as it closes.
+        .pool_idle_timeout(Duration::from_secs(30))
         .build()
         .expect("HTTP client");
     let ctx = Ctx {
@@ -75,6 +77,10 @@ pub fn spawn(
     };
     tokio::spawn(async move {
         let mut pollers: HashMap<String, (String, JoinHandle<()>)> = HashMap::new();
+        // Flows ingested before the first inventory would all be named "world".
+        while ctx.inventory.read().unwrap().nodes.is_empty() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         loop {
             match discover(&kube, &ctx.cfg).await {
                 Ok(found) => {
