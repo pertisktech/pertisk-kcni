@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod flow;
 mod ipv6;
 
 use aya_ebpf::{
@@ -19,8 +20,9 @@ use pertisk_common::{
     EndpointV4, NodeCfg, PolicyAllowKey, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData,
     PolicyPortKey, RemoteNode, ServiceKey, ServiceVal, CT_FLAG_HAIRPIN, CT_FLAG_UPLINK, DROP_MASQ,
     DROP_PARSE, DROP_POLICY, DROP_REDIRECT, DROP_SERVICE, DROP_TUNNEL, DROP_UNKNOWN_LOCAL,
-    EVENT_RING_BYTES, MAP_ABI_VERSION, MASQ_CT_MAX, MAX_BACKENDS, POLICY_CIDR_ALLOW,
-    POLICY_FLAG_EGRESS, POLICY_FLAG_INGRESS,
+    EVENT_RING_BYTES, FLOW_HOOK_FROM_CONTAINER, FLOW_HOOK_FROM_OVERLAY, FLOW_HOOK_FROM_UPLINK,
+    FLOW_HOOK_TO_CONTAINER, FLOW_HOOK_TO_UPLINK, MAP_ABI_VERSION, MASQ_CT_MAX, MAX_BACKENDS,
+    POLICY_CIDR_ALLOW, POLICY_FLAG_EGRESS, POLICY_FLAG_INGRESS,
 };
 
 const ETH_HDR_LEN: usize = 14;
@@ -153,6 +155,7 @@ pub fn from_container(ctx: TcContext) -> i32 {
         Err(reason) => {
             bump_drop(reason);
             emit_drop(&ctx, reason);
+            flow::emit_drop(&ctx, reason, FLOW_HOOK_FROM_CONTAINER);
             TC_ACT_SHOT
         }
     }
@@ -165,6 +168,7 @@ pub fn to_container(ctx: TcContext) -> i32 {
         Err(reason) => {
             bump_drop(reason);
             emit_drop(&ctx, reason);
+            flow::emit_drop(&ctx, reason, FLOW_HOOK_TO_CONTAINER);
             TC_ACT_SHOT
         }
     }
@@ -177,6 +181,7 @@ pub fn from_overlay(ctx: TcContext) -> i32 {
         Err(reason) => {
             bump_drop(reason);
             emit_drop(&ctx, reason);
+            flow::emit_drop(&ctx, reason, FLOW_HOOK_FROM_OVERLAY);
             TC_ACT_SHOT
         }
     }
@@ -189,6 +194,7 @@ pub fn from_uplink(ctx: TcContext) -> i32 {
         Err(reason) => {
             bump_drop(reason);
             emit_drop(&ctx, reason);
+            flow::emit_drop(&ctx, reason, FLOW_HOOK_FROM_UPLINK);
             TC_ACT_SHOT
         }
     }
@@ -202,10 +208,17 @@ fn try_from_container(ctx: &TcContext) -> Result<i32, u32> {
             Ok(TC_ACT_OK)
         }
         ETH_P_IP => {
+            let track = flow::enabled();
+            if track {
+                flow::capture(ctx);
+            }
             reverse_nat(ctx)?;
             policy_egress(ctx)?;
             service_nat(ctx)?;
             policy_ingress(ctx)?;
+            if track {
+                flow::account(ctx, FLOW_HOOK_FROM_CONTAINER, flow::ACCOUNT_ALL);
+            }
             forward_ipv4(ctx, true)
         }
         ETH_P_IPV6 => ipv6::from_container(ctx),
@@ -233,8 +246,15 @@ fn try_from_overlay(ctx: &TcContext) -> Result<i32, u32> {
     let eth_proto = u16::from_be(load::<u16>(ctx, 12)?);
     match eth_proto {
         ETH_P_IP => {
+            let track = flow::enabled();
+            if track {
+                flow::capture(ctx);
+            }
             reverse_nat(ctx)?;
             policy_ingress(ctx)?;
+            if track {
+                flow::account(ctx, FLOW_HOOK_FROM_OVERLAY, flow::ACCOUNT_EXISTING);
+            }
             forward_ipv4(ctx, false)
         }
         ETH_P_IPV6 => ipv6::from_overlay(ctx),
@@ -302,6 +322,7 @@ pub fn to_uplink(ctx: TcContext) -> i32 {
         Err(reason) => {
             bump_drop(reason);
             emit_drop(&ctx, reason);
+            flow::emit_drop(&ctx, reason, FLOW_HOOK_TO_UPLINK);
             TC_ACT_SHOT
         }
     }
@@ -347,7 +368,14 @@ fn try_from_uplink(ctx: &TcContext) -> Result<i32, u32> {
         ETH_P_IP => {
             reverse_masquerade(ctx)?;
             reverse_nat(ctx)?;
+            let track = flow::enabled();
+            if track {
+                flow::capture(ctx);
+            }
             service_nat_uplink(ctx)?;
+            if track {
+                flow::account(ctx, FLOW_HOOK_FROM_UPLINK, flow::ACCOUNT_XLATE);
+            }
             forward_ipv4(ctx, true)
         }
         ETH_P_IPV6 => ipv6::from_uplink(ctx),

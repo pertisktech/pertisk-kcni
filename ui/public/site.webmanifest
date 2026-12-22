@@ -1,0 +1,9 @@
+{
+  "name": "pertisk-kcni admin",
+  "short_name": "pertisk-kcni",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "theme_color": "#111318",
+  "background_color": "#111318",
+  "display": "standalone",
+  "start_url": "/"
+}

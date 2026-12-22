@@ -160,6 +160,10 @@ async fn render_metrics(hub: &Hub) -> String {
             "pertisk_drops_total{{reason=\"other\"}} {other}\n"
         ));
     }
+    drop(guard);
+    if let Some(flows) = hub.flows.get() {
+        render_flow_metrics(&mut out, flows);
+    }
     let policy_deny = drops.get(5).copied().unwrap_or(0);
     metric(
         &mut out,
@@ -171,7 +175,7 @@ async fn render_metrics(hub: &Hub) -> String {
     out
 }
 
-async fn read_headers(stream: &mut tokio::net::TcpStream) -> String {
+pub(crate) async fn read_headers(stream: &mut tokio::net::TcpStream) -> String {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 1024];
     loop {
@@ -205,6 +209,43 @@ fn bpffs_ready() -> bool {
     {
         true
     }
+}
+
+fn render_flow_metrics(out: &mut String, flows: &crate::flows::FlowHub) {
+    out.push_str("# HELP pertisk_flows_total Flow events read from the datapath by kind\n");
+    out.push_str("# TYPE pertisk_flows_total counter\n");
+    for (kind, value) in [
+        ("new", &flows.new_total),
+        ("close", &flows.close_total),
+        ("drop", &flows.drop_total),
+    ] {
+        out.push_str(&format!(
+            "pertisk_flows_total{{kind=\"{kind}\"}} {}\n",
+            value.load(Ordering::Relaxed)
+        ));
+    }
+    let stats = flows.stats();
+    metric(
+        out,
+        "pertisk_flow_events_lost_total",
+        "Flow events dropped by the agent rate limit",
+        "counter",
+        stats.rate_limited,
+    );
+    metric(
+        out,
+        "pertisk_flow_track_entries",
+        "Entries in the FLOW_TRACK map at the last drain",
+        "gauge",
+        stats.track_entries,
+    );
+    metric(
+        out,
+        "pertisk_flow_edges",
+        "Per-node flow edges kept for the relay",
+        "gauge",
+        stats.edges,
+    );
 }
 
 fn metric(out: &mut String, name: &str, help: &str, kind: &str, value: u64) {

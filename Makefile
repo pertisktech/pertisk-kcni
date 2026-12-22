@@ -33,6 +33,8 @@ image:
 image-test: image
 	docker run --rm --entrypoint /usr/bin/pertisk-agent $(IMAGE):$(VERSION) --version
 	docker run --rm --entrypoint /usr/bin/pertiskctl $(IMAGE):$(VERSION) --version
+	docker run --rm --entrypoint /usr/bin/pertisk-relay $(IMAGE):$(VERSION) --version
+	docker run --rm --entrypoint /bin/sh $(IMAGE):$(VERSION) -c 'test -s /usr/share/pertisk-kcni/ui/index.html'
 
 image-push:
 	VERSION=$(VERSION) IMAGE=$(IMAGE) PLATFORMS=$(if $(PLATFORM),$(PLATFORM),linux/amd64,linux/arm64) ./build/push-image.sh
@@ -65,6 +67,11 @@ helm-lint:
 		--namespace kube-system \
 		--set kubeProxyReplacement=true \
 		--set k8sServiceHost=pertisk-kcni-control-plane >/dev/null
+	helm template pertisk-kcni deploy/helm/pertisk-kcni \
+		--namespace kube-system \
+		--set k8sServiceHost=pertisk-kcni-control-plane \
+		--set flows.enabled=true --set relay.enabled=true \
+		--set relay.ingress.enabled=true --set relay.ingress.host=kcni.example.com >/dev/null
 	helm template pertisk-kcni deploy/helm/pertisk-kcni \
 		--namespace kube-system \
 		--set kubeProxyReplacement=true \

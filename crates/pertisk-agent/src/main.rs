@@ -1,6 +1,8 @@
 mod bpf;
 mod cni_install;
 mod crd;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod flows;
 mod health;
 mod k8s;
 mod k8s_h3;

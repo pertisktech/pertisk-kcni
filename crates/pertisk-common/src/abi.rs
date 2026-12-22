@@ -166,6 +166,64 @@ pub struct DropEvent {
     pub pad: u16,
 }
 
+/// Flow 5-tuple for both families. Addresses are network-order bytes; IPv4 uses
+/// the first 4 bytes and zeroes the rest. Ports are host order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FlowKey {
+    pub src: [u8; 16],
+    pub dst: [u8; 16],
+    pub sport: u16,
+    pub dport: u16,
+    pub proto: u8,
+    pub family: u8,
+    pub pad: u16,
+}
+
+/// Per-flow counters in `FLOW_TRACK`. `tx` follows the key direction, `rx` the reply.
+/// `orig_*` holds the pre-NAT tuple when the observation point translated the flow.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlowStat {
+    pub first_ns: u64,
+    pub last_ns: u64,
+    pub tx_packets: u64,
+    pub tx_bytes: u64,
+    pub rx_packets: u64,
+    pub rx_bytes: u64,
+    pub orig_src: [u8; 16],
+    pub orig_dst: [u8; 16],
+    pub orig_sport: u16,
+    pub orig_dport: u16,
+    pub hook: u8,
+    pub tcp_flags: u8,
+    pub flags: u8,
+    pub pad: u8,
+}
+
+/// Flow event exported on the `FLOWS` ring buffer.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlowEvent {
+    pub ts_ns: u64,
+    pub key: FlowKey,
+    pub orig_src: [u8; 16],
+    pub orig_dst: [u8; 16],
+    pub orig_sport: u16,
+    pub orig_dport: u16,
+    pub ifindex: u32,
+    pub tx_packets: u64,
+    pub tx_bytes: u64,
+    pub rx_packets: u64,
+    pub rx_bytes: u64,
+    pub kind: u8,
+    pub hook: u8,
+    pub reason: u8,
+    pub tcp_flags: u8,
+    pub flags: u8,
+    pub pad: [u8; 3],
+}
+
 /// Convert a host-order IPv4 value into the big-endian key bytes LPM tries expect.
 pub const fn ipv4_lpm_data(addr: u32) -> u32 {
     addr.to_be()
@@ -331,5 +389,21 @@ mod tests {
         assert_eq!(size_of::<CtVal6>(), 40);
         assert_eq!(size_of::<PolicyAllowKey6>(), 36);
         assert_eq!(size_of::<PolicyLpmData6>(), 32);
+    }
+
+    #[test]
+    fn flow_layout_is_stable() {
+        assert_eq!(size_of::<FlowKey>(), 40);
+        assert_eq!(align_of::<FlowKey>(), 2);
+        assert_eq!(size_of::<FlowStat>(), 88);
+        assert_eq!(align_of::<FlowStat>(), 8);
+        assert_eq!(size_of::<FlowEvent>(), 128);
+        assert_eq!(align_of::<FlowEvent>(), 8);
+        assert_eq!(core::mem::offset_of!(FlowEvent, key), 8);
+        assert_eq!(core::mem::offset_of!(FlowEvent, ifindex), 84);
+        assert_eq!(core::mem::offset_of!(FlowEvent, tx_packets), 88);
+        assert_eq!(core::mem::offset_of!(FlowEvent, kind), 120);
+        assert_eq!(core::mem::offset_of!(FlowStat, orig_src), 48);
+        assert_eq!(core::mem::offset_of!(FlowStat, hook), 84);
     }
 }

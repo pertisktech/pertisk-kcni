@@ -80,3 +80,46 @@ prometheus:
     additionalLabels: {}
 
 cleanupOnDelete: false
+
+# Per-node flow capture in the eBPF datapath, served by each agent on a hostPort.
+flows:
+  enabled: false
+  port: 9965
+  ringSize: 8192
+  eventsPerSecond: 1000
+  # tokenreview: only the relay ServiceAccount may read flows. none: unauthenticated.
+  auth: tokenreview
+
+# Cluster-wide flow relay and admin UI. Requires flows.enabled.
+relay:
+  enabled: false
+  replicas: 1
+  # token: users sign in with a Kubernetes bearer token and see namespaces where
+  # they can list pods. none: anyone who reaches the Service sees everything.
+  auth: token
+  windowSeconds: 900
+  maxFlows: 50000
+  # Set when the UI is served over HTTPS (for example through the Ingress).
+  secureCookie: false
+  logLevel: info
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations: []
+  service:
+    type: ClusterIP
+    port: 80
+    # Fixed nodePort for NodePort/LoadBalancer; empty lets the API server choose.
+    nodePort: ""
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    host: ""
+    tls: []

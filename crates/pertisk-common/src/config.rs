@@ -28,6 +28,33 @@ pub struct Config {
     pub ipv6_enabled: bool,
     pub masquerade: bool,
     pub l2_announcements: bool,
+    #[serde(default)]
+    pub flows: FlowConfig,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FlowConfig {
+    pub enabled: bool,
+    pub addr: String,
+    pub ring_size: usize,
+    pub events_per_second: u32,
+    /// `tokenreview` (relay ServiceAccount token) or `none`.
+    pub auth: String,
+    /// TokenReview username allowed to read flows.
+    pub relay_user: String,
+}
+
+impl Default for FlowConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            addr: DEFAULT_FLOWS_ADDR.to_string(),
+            ring_size: DEFAULT_FLOW_RING,
+            events_per_second: DEFAULT_FLOW_RATE,
+            auth: "tokenreview".to_string(),
+            relay_user: "system:serviceaccount:kube-system:pertisk-relay".to_string(),
+        }
+    }
 }
 
 impl Default for Config {
@@ -55,6 +82,7 @@ impl Default for Config {
             ipv6_enabled: false,
             masquerade: true,
             l2_announcements: false,
+            flows: FlowConfig::default(),
         }
     }
 }
@@ -145,6 +173,33 @@ impl Config {
             Some("1" | "true" | "yes" | "on")
         ) {
             cfg.l2_announcements = true;
+        }
+        if matches!(
+            env::var("PERTISK_FLOWS").ok().as_deref(),
+            Some("1" | "true" | "yes" | "on")
+        ) {
+            cfg.flows.enabled = true;
+        }
+        if let Ok(v) = env::var("PERTISK_FLOWS_ADDR") {
+            cfg.flows.addr = v;
+        }
+        if let Some(v) = env::var("PERTISK_FLOWS_RING")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            cfg.flows.ring_size = std::cmp::max(v, 64);
+        }
+        if let Some(v) = env::var("PERTISK_FLOWS_RATE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            cfg.flows.events_per_second = v;
+        }
+        if let Ok(v) = env::var("PERTISK_FLOWS_AUTH") {
+            cfg.flows.auth = v;
+        }
+        if let Ok(v) = env::var("PERTISK_FLOWS_RELAY_USER") {
+            cfg.flows.relay_user = v;
         }
         cfg
     }

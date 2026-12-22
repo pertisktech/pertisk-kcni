@@ -74,6 +74,19 @@ Operators see live and recent L3/L4 flows, a namespace service map, drop reasons
 - [ ] Read-only; no policy editing
 - [ ] Embed the built assets in the relay image; CI runs `npm ci`, typecheck, lint, and Vitest
 
+## 5a. Call path and request IDs
+
+- [ ] `FlowEvent` carries `orig_dst` and `xlate_dst` for every Service hop (ClusterIP, NodePort, LoadBalancer VIP)
+- [ ] Identify hostNetwork Pods (ingress) by node IP + container/host port
+- [ ] Relay merges the same flow reported by source and destination nodes into one edge
+- [ ] Opt-in `flows.dns`: IP → FQDN from sampled CoreDNS answers, expired by TTL
+- [ ] Opt-in `flows.httpHeaders`: read `x-request-id` and `traceparent` from the first plaintext HTTP/1.x request segment
+- [ ] pertisk-proxy: generate `X-Request-ID` (UUIDv4) and `traceparent` when missing, forward upstream, return `X-Request-ID`, log it with client IP, route, and upstream `ip:port`
+- [ ] Relay ingests pertisk-proxy access logs and joins them to flows by upstream `ip:port` + time
+- [ ] UI Flows drawer shows the connection chain; Trace view lists all hops for one request ID
+- [ ] Docs: apps must forward `X-Request-ID`/`traceparent` (or use OpenTelemetry) for Pod → Service hops to share the ID
+- [ ] Later phase: transparent L7 mode (`kcni.pertisk.tech/l7: http`) through a node-local pertisk-proxy
+
 ## 6. Helm and release
 
 - [ ] Values `flows.*`, `relay.*`, `ui.*` with everything off by default

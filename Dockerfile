@@ -5,6 +5,14 @@
 # The builder runs on the build host's native platform and cross-compiles userspace
 # binaries for TARGETARCH. The eBPF object is bpfel and identical on every arch.
 
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS ui
+
+WORKDIR /ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY ui/ ./
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM rust:1.88-bookworm AS builder
 
 ARG TARGETARCH
@@ -54,9 +62,9 @@ RUN set -eux; \
     cargo +nightly build -Z build-std=core --release --target bpfel-unknown-none \
         --manifest-path crates/pertisk-ebpf/Cargo.toml; \
     mkdir -p /out; \
-    for bin in pertisk-agent pertisk-cni pertiskctl; do cp "target/$triple/release/$bin" /out/; done; \
+    for bin in pertisk-agent pertisk-cni pertiskctl pertisk-relay; do cp "target/$triple/release/$bin" /out/; done; \
     cp target/bpfel-unknown-none/release/pertisk-ebpf /out/pertisk-ebpf; \
-    if [ "$cross" = 0 ]; then /out/pertisk-agent --version && /out/pertiskctl --version; fi
+    if [ "$cross" = 0 ]; then /out/pertisk-agent --version && /out/pertiskctl --version && /out/pertisk-relay --version; fi
 
 # Wolfi: glibc, patched continuously, multi-arch. The agent only executes ip, modprobe,
 # and mount; Debian slim carried hundreds of unfixed OS CVEs for packages it never uses.
@@ -68,6 +76,8 @@ COPY --from=builder /out/pertisk-cni /usr/bin/pertisk-cni
 COPY --from=builder /out/pertisk-cni /opt/cni/bin/pertisk-cni
 COPY --from=builder /out/pertiskctl /usr/bin/pertiskctl
 COPY --from=builder /out/pertisk-ebpf /usr/lib/pertisk-kcni/pertisk-ebpf
+COPY --from=builder /out/pertisk-relay /usr/bin/pertisk-relay
+COPY --from=ui /ui/dist /usr/share/pertisk-kcni/ui
 USER root
 ENTRYPOINT ["/usr/bin/pertisk-agent"]
 CMD ["serve"]

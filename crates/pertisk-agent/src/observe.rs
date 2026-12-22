@@ -21,6 +21,7 @@ pub struct Hub {
     pub policy_compile_failures: Arc<AtomicU64>,
     pub drops: Mutex<VecDeque<DropInfo>>,
     pub state: Mutex<Option<SharedState>>,
+    pub flows: std::sync::OnceLock<Arc<crate::flows::FlowHub>>,
 }
 
 impl Hub {
@@ -31,6 +32,7 @@ impl Hub {
             policy_compile_failures: Arc::new(AtomicU64::new(0)),
             drops: Mutex::new(VecDeque::new()),
             state: Mutex::new(None),
+            flows: std::sync::OnceLock::new(),
         })
     }
 

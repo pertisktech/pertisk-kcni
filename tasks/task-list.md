@@ -168,6 +168,7 @@ File: [phase-15-release.md](./phase-15-release.md)
 - [ ] Agent flow API with relay authentication; address in `KcniNode.status`
 - [ ] `pertisk-relay`: fan-in, filters, service graph, REST + SSE, per-namespace RBAC
 - [ ] UI from the `designs/spanline` template as a static SPA: overview, service map, flows, traffic, nodes, Services/VIPs, drops & policy, cluster, workload health
+- [ ] Call path: NAT-aware Service hops, hostNetwork identity, DNS names, HTTP request-ID read; pertisk-proxy generates `X-Request-ID`/`traceparent`; Trace view
 - [ ] Helm `flows.*`, `relay.*`, `ui.*` (off by default), RBAC, Ingress, Grafana dashboard
 - [ ] Kind lab for allowed, denied, IPv6, and VIP flows; throughput budget check
 

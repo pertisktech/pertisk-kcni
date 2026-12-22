@@ -41,6 +41,12 @@ pub enum Request {
         ip: Option<Ipv4Addr>,
     },
     Drops,
+    Flows {
+        #[serde(default)]
+        since: u64,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
     Gc {
         attachments: Vec<GcAttachment>,
     },
@@ -166,6 +172,8 @@ pub struct Response {
     pub policy_flags: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drops: Option<Vec<DropInfo>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flows: Option<crate::flow::FlowsPage>,
 }
 
 impl Response {
@@ -197,6 +205,7 @@ impl Response {
             policy: None,
             policy_flags: None,
             drops: None,
+            flows: None,
         }
     }
 

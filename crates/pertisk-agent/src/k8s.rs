@@ -24,7 +24,7 @@ pub struct Client {
 
 enum Response {
     Tcp(reqwest::Response),
-    H3(crate::k8s_h3::Response),
+    H3(Box<crate::k8s_h3::Response>),
 }
 
 impl Response {
@@ -38,7 +38,7 @@ impl Response {
     async fn text(self) -> String {
         match self {
             Response::Tcp(resp) => resp.text().await.unwrap_or_default(),
-            Response::H3(resp) => resp.text().await,
+            Response::H3(resp) => (*resp).text().await,
         }
     }
 
@@ -113,9 +113,9 @@ impl Client {
                 .request(&method, path, &token, content_type, body.clone())
                 .await
             {
-                return Ok(Response::H3(
+                return Ok(Response::H3(Box::new(
                     result.with_context(|| format!("{method} {path}"))?,
-                ));
+                )));
             }
         }
         let mut request = self

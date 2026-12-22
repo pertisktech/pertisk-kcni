@@ -6,6 +6,7 @@ members = [
     "crates/pertisk-agent",
     "crates/pertisk-cni",
     "crates/pertiskctl",
+    "crates/pertisk-relay",
     "crates/pertisk-ebpf",
 ]
 default-members = [
@@ -14,6 +15,7 @@ default-members = [
     "crates/pertisk-agent",
     "crates/pertisk-cni",
     "crates/pertiskctl",
+    "crates/pertisk-relay",
 ]
 
 [workspace.package]

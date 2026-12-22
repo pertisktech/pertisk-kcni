@@ -11,7 +11,8 @@ use pertisk_common::{
     ipv6_in_prefix, Addr6, BackendKey, BackendVal6, CtKey6, CtVal6, EndpointV6, NodeCfg6,
     PolicyAllowKey6, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData6, RemoteNode, ServiceKey6,
     ServiceVal, CT_FLAG_HAIRPIN, CT_FLAG_UPLINK, DROP_EXT, DROP_PARSE, DROP_POLICY, DROP_SERVICE,
-    DROP_UNKNOWN_LOCAL, MAX_BACKENDS, POLICY_CIDR_ALLOW, POLICY_FLAG_EGRESS, POLICY_FLAG_INGRESS,
+    DROP_UNKNOWN_LOCAL, FLOW_HOOK_FROM_CONTAINER, FLOW_HOOK_FROM_OVERLAY, FLOW_HOOK_FROM_UPLINK,
+    MAX_BACKENDS, POLICY_CIDR_ALLOW, POLICY_FLAG_EGRESS, POLICY_FLAG_INGRESS,
 };
 
 use crate::{bump_pass, encap_remote, load, policy_port_allows, redirect_local_mac};
@@ -105,10 +106,17 @@ pub fn from_container(ctx: &TcContext) -> Result<i32, u32> {
         bump_pass();
         return Ok(TC_ACT_OK);
     }
+    let track = crate::flow::enabled();
+    if track {
+        crate::flow::capture(ctx);
+    }
     reverse_nat6(ctx)?;
     enforce_policy6(ctx, false)?;
     service_nat6(ctx)?;
     enforce_policy6(ctx, true)?;
+    if track {
+        crate::flow::account(ctx, FLOW_HOOK_FROM_CONTAINER, crate::flow::ACCOUNT_ALL);
+    }
     forward_ipv6(ctx, true)
 }
 
@@ -132,8 +140,15 @@ pub fn from_overlay(ctx: &TcContext) -> Result<i32, u32> {
         bump_pass();
         return Ok(TC_ACT_OK);
     }
+    let track = crate::flow::enabled();
+    if track {
+        crate::flow::capture(ctx);
+    }
     reverse_nat6(ctx)?;
     enforce_policy6(ctx, true)?;
+    if track {
+        crate::flow::account(ctx, FLOW_HOOK_FROM_OVERLAY, crate::flow::ACCOUNT_EXISTING);
+    }
     forward_ipv6(ctx, false)
 }
 
@@ -168,7 +183,14 @@ pub fn from_uplink(ctx: &TcContext) -> Result<i32, u32> {
         return Ok(TC_ACT_OK);
     }
     reverse_nat6(ctx)?;
+    let track = crate::flow::enabled();
+    if track {
+        crate::flow::capture(ctx);
+    }
     service_nat_uplink6(ctx)?;
+    if track {
+        crate::flow::account(ctx, FLOW_HOOK_FROM_UPLINK, crate::flow::ACCOUNT_XLATE);
+    }
     forward_ipv6(ctx, true)
 }
 

@@ -106,6 +106,20 @@ spec:
             - name: PERTISK_MTU
               value: {{ .Values.config.mtu | quote }}
             {{- end }}
+            {{- if .Values.flows.enabled }}
+            - name: PERTISK_FLOWS
+              value: "1"
+            - name: PERTISK_FLOWS_ADDR
+              value: "0.0.0.0:{{ .Values.flows.port }}"
+            - name: PERTISK_FLOWS_RING
+              value: {{ .Values.flows.ringSize | quote }}
+            - name: PERTISK_FLOWS_RATE
+              value: {{ .Values.flows.eventsPerSecond | quote }}
+            - name: PERTISK_FLOWS_AUTH
+              value: {{ .Values.flows.auth | quote }}
+            - name: PERTISK_FLOWS_RELAY_USER
+              value: "system:serviceaccount:{{ .Release.Namespace }}:{{ include "pertisk-kcni.relayName" . }}"
+            {{- end }}
             {{- if .Values.kubeProxyReplacement }}
             - name: KUBERNETES_SERVICE_HOST
               value: {{ .Values.k8sServiceHost | quote }}
@@ -117,6 +131,12 @@ spec:
               containerPort: {{ .Values.prometheus.port }}
               hostPort: {{ .Values.prometheus.port }}
               protocol: TCP
+            {{- if .Values.flows.enabled }}
+            - name: flows
+              containerPort: {{ .Values.flows.port }}
+              hostPort: {{ .Values.flows.port }}
+              protocol: TCP
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /readyz

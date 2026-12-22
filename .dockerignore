@@ -8,3 +8,5 @@ release
 *.tgz
 .env
 .env.*
+ui/node_modules
+ui/dist

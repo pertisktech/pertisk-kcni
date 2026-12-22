@@ -1,7 +1,9 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Dataplane, EndpointDump, PolicyProgram, ServiceProgram, ServiceProgram6};
+pub use linux::{
+    Dataplane, EndpointDump, FlowKeyVal, FlowMaps, PolicyProgram, ServiceProgram, ServiceProgram6,
+};
 
 #[cfg(not(target_os = "linux"))]
 use anyhow::Result;

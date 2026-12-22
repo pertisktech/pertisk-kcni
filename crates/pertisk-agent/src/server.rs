@@ -126,9 +126,24 @@ pub async fn serve(cfg: Config) -> Result<()> {
             Err(err) => warn!(error = %err, "drop event ring buffer unavailable"),
         }
     }
+    let flow_hub = crate::flows::FlowHub::new(&node_label(&cfg), &cfg.flows);
+    let _ = hub.flows.set(Arc::clone(&flow_hub));
+    #[cfg(target_os = "linux")]
+    if cfg.flows.enabled {
+        if let Some(dp) = state.dataplane.as_mut() {
+            match dp.take_flow_maps() {
+                Ok(maps) => crate::flows::spawn_datapath(Arc::clone(&flow_hub), maps),
+                Err(err) => warn!(error = %err, "flow maps unavailable; flows disabled"),
+            }
+        }
+    }
     let state = Arc::new(Mutex::new(state));
     *hub.state.lock().await = Some(Arc::clone(&state));
     observe::spawn_drop_reader(Arc::clone(&hub), ring);
+    if cfg.flows.enabled {
+        crate::flows::spawn_local_identity(Arc::clone(&hub), Arc::clone(&flow_hub));
+        crate::flows::spawn_api(Arc::clone(&hub), flow_hub, cfg.flows.clone());
+    }
 
     if let Some(client) = k8s_client.clone() {
         let pods = client.list_pods_on_node(&cfg.node_name).await?;
@@ -548,6 +563,14 @@ async fn dispatch(
             resp.drops = Some(drops);
             resp
         }
+        Request::Flows { since, limit } => {
+            let mut resp = Response::ok();
+            resp.flows = hub.flows.get().map(|flows| flows.page(since, limit));
+            if resp.flows.is_none() {
+                return Response::err("flow hub is not running");
+            }
+            resp
+        }
         Request::Gc { attachments } => match gc(state, &attachments).await {
             Ok(()) => Response::ok(),
             Err(err) => Response::err(err.to_string()),
@@ -877,6 +900,15 @@ fn peer_is_root(stream: &UnixStream) -> bool {
         let _ = stream;
         true
     }
+}
+
+fn node_label(cfg: &Config) -> String {
+    if !cfg.node_name.is_empty() {
+        return cfg.node_name.clone();
+    }
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "localhost".to_string())
 }
 
 fn kernel_release() -> String {

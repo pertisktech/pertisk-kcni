@@ -96,3 +96,27 @@ pub const PROG_FROM_UPLINK: &str = "from_uplink";
 pub const PROG_TO_UPLINK: &str = "to_uplink";
 pub const DEFAULT_CLUSTER_CIDR: &str = "10.244.0.0/16";
 pub const MASQ_CT_MAX: u32 = 65536;
+
+// Flow observability. These maps are additive, so they do not change MAP_ABI_VERSION.
+pub const MAP_FLOW_CFG: &str = "FLOW_CFG";
+pub const MAP_FLOW_TRACK: &str = "FLOW_TRACK";
+pub const MAP_FLOWS: &str = "FLOWS";
+pub const FLOW_TRACK_MAX: u32 = 65536;
+pub const FLOW_RING_BYTES: u32 = 1 << 20;
+pub const FLOW_CFG_ENABLED: u32 = 1;
+pub const FLOW_KIND_NEW: u8 = 1;
+pub const FLOW_KIND_CLOSE: u8 = 2;
+pub const FLOW_KIND_DROP: u8 = 3;
+pub const FLOW_HOOK_FROM_CONTAINER: u8 = 1;
+pub const FLOW_HOOK_TO_CONTAINER: u8 = 2;
+pub const FLOW_HOOK_FROM_OVERLAY: u8 = 3;
+pub const FLOW_HOOK_FROM_UPLINK: u8 = 4;
+pub const FLOW_HOOK_TO_UPLINK: u8 = 5;
+/// The observing node only saw replies, so the key was reversed to client → server.
+pub const FLOW_FLAG_REPLY_ONLY: u8 = 1;
+pub const FLOW_FLAG_CLOSED: u8 = 2;
+/// `orig_*` differs from the key: the flow was Service-translated here.
+pub const FLOW_FLAG_XLATE: u8 = 4;
+pub const DEFAULT_FLOWS_ADDR: &str = "0.0.0.0:9965";
+pub const DEFAULT_FLOW_RING: usize = 8192;
+pub const DEFAULT_FLOW_RATE: u32 = 1000;

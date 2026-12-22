@@ -12,10 +12,11 @@ use aya::programs::{tc, SchedClassifier, TcAttachType};
 use aya::{Ebpf, EbpfLoader};
 use pertisk_common::{
     ipv4_lpm_data, Addr6, BackendKey, BackendVal, BackendVal6, Config, CtKey, CtKey6, EndpointV4,
-    EndpointV6, NodeCfg, NodeCfg6, PolicyAllowKey, PolicyAllowKey6, PolicyAllowVal, PolicyCidrVal,
-    PolicyCtVal, PolicyEp, PolicyLpmData, PolicyLpmData6, PolicyPortKey, RemoteNode, ServiceKey,
-    ServiceKey6, ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX, GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION,
-    MAP_BACKENDS, MAP_BACKENDS6, MAP_DROP_COUNT, MAP_ENDPOINTS, MAP_ENDPOINTS6, MAP_EVENTS,
+    EndpointV6, FlowKey, FlowStat, NodeCfg, NodeCfg6, PolicyAllowKey, PolicyAllowKey6,
+    PolicyAllowVal, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData, PolicyLpmData6,
+    PolicyPortKey, RemoteNode, ServiceKey, ServiceKey6, ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX,
+    GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION, MAP_BACKENDS, MAP_BACKENDS6, MAP_DROP_COUNT,
+    MAP_ENDPOINTS, MAP_ENDPOINTS6, MAP_EVENTS, MAP_FLOWS, MAP_FLOW_CFG, MAP_FLOW_TRACK,
     MAP_IFACE_ADDR, MAP_IFACE_ADDR6, MAP_NODECFG, MAP_NODECFG6, MAP_NODE_IP, MAP_NODE_IP6,
     MAP_PASS_COUNT, MAP_POLICY_ALLOW, MAP_POLICY_CIDR_EG, MAP_POLICY_CIDR_EG6, MAP_POLICY_CIDR_IN,
     MAP_POLICY_CIDR_IN6, MAP_POLICY_CT, MAP_POLICY_CT6, MAP_POLICY_EG, MAP_POLICY_EG6,
@@ -150,6 +151,21 @@ unsafe impl aya::Pod for CtKey6Val {}
 struct Addr6Bytes([u8; 16]);
 unsafe impl aya::Pod for Addr6Bytes {}
 
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FlowKeyVal(pub FlowKey);
+unsafe impl aya::Pod for FlowKeyVal {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct FlowStatVal(pub FlowStat);
+unsafe impl aya::Pod for FlowStatVal {}
+
+pub struct FlowMaps {
+    pub ring: RingBuf<MapData>,
+    pub track: HashMap<MapData, FlowKeyVal, FlowStatVal>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PolicyProgram {
     pub endpoints: StdHashMap<u32, PolicyEp>,
@@ -249,6 +265,7 @@ impl Dataplane {
         let (_uplink_name, uplink_ifindex, snat_ip) = crate::net::default_uplink()?;
         write_nodecfg(&mut bpf, cfg, overlay_ifindex, snat_ip, uplink_ifindex)?;
         write_nodecfg6(&mut bpf, cfg)?;
+        write_flow_cfg(&mut bpf, cfg)?;
 
         info!(
             pin = %cfg.pin_path.display(),
@@ -288,6 +305,21 @@ impl Dataplane {
             .take_map(MAP_EVENTS)
             .ok_or_else(|| anyhow!("missing {MAP_EVENTS} map"))?;
         RingBuf::try_from(map).map_err(|err: MapError| anyhow!(err))
+    }
+
+    pub fn take_flow_maps(&mut self) -> Result<FlowMaps> {
+        let ring = self
+            .bpf
+            .take_map(MAP_FLOWS)
+            .ok_or_else(|| anyhow!("missing {MAP_FLOWS} map"))?;
+        let track = self
+            .bpf
+            .take_map(MAP_FLOW_TRACK)
+            .ok_or_else(|| anyhow!("missing {MAP_FLOW_TRACK} map"))?;
+        Ok(FlowMaps {
+            ring: RingBuf::try_from(ring)?,
+            track: HashMap::try_from(track)?,
+        })
     }
 
     fn pin_policy_maps(&mut self) -> Result<()> {
@@ -595,6 +627,7 @@ impl Dataplane {
             self.uplink_ifindex,
         )?;
         write_nodecfg6(&mut self.bpf, cfg)?;
+        write_flow_cfg(&mut self.bpf, cfg)?;
         if !self.uplinks_attached {
             self.attach_uplinks()?;
             self.uplinks_attached = true;
@@ -1303,6 +1336,20 @@ fn write_nodecfg(
         masquerade = cfg.masquerade,
         "programmed node datapath config"
     );
+    Ok(())
+}
+
+fn write_flow_cfg(bpf: &mut Ebpf, cfg: &Config) -> Result<()> {
+    let mut map: Array<_, u32> = Array::try_from(
+        bpf.map_mut(MAP_FLOW_CFG)
+            .ok_or_else(|| anyhow!("missing {MAP_FLOW_CFG} map"))?,
+    )?;
+    let flags = if cfg.flows.enabled {
+        pertisk_common::FLOW_CFG_ENABLED
+    } else {
+        0
+    };
+    map.set(0, &flags, 0)?;
     Ok(())
 }
 

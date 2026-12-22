@@ -42,4 +42,9 @@ rules:
   - apiGroups: ["kcni.pertisk.tech"]
     resources: ["kcninetworkpolicies", "kcniclusterwidenetworkpolicies", "kcniloadbalancerpools", "kcnil2announcementpolicies"]
     verbs: ["get", "list", "watch"]
+  {{- if .Values.flows.enabled }}
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  {{- end }}
 {{- end }}

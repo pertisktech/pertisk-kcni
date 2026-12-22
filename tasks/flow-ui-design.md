@@ -111,11 +111,55 @@ Page mapping:
 
 Nav groups become **Monitor** (Overview, Service map, Flows, Traffic), **Network** (Services, Drops & policy, Nodes), and **Cluster** (Cluster). The relay embeds the built `ui/` assets, so one image ships relay and UI.
 
+### Call path tracking
+
+The UI must follow a call end to end: external client → LoadBalancer VIP → ingress → Service → Pod → other Pods/Services → external. Each hop is a separate TCP connection, so the path is joined at two levels.
+
+**Connection level (always, L3/L4 only).** Every flow event records the observation point and both sides of any NAT:
+
+| Hop | Hook | Recorded |
+| --- | --- | --- |
+| Client → VIP / NodePort | `from_uplink` → `service_nat_uplink` | client IP:port, VIP or NodePort, Service, chosen backend, local or SNAT, L2 lease holder |
+| Ingress (hostNetwork) → Service | host egress to ClusterIP, `service_nat` | ingress workload (identified by node IP + listening port), ClusterIP, backend Pod |
+| Pod → Service | `from_container` → `service_nat` | source Pod, ClusterIP:port, Service, backend Pod after DNAT |
+| Pod → Pod (cross-node) | `from_container` + `from_overlay` | both nodes report the flow; the relay merges by 5-tuple and keeps one edge |
+| Pod → external | `to_uplink` → `maybe_masquerade` | source Pod, pre-NAT and post-NAT source, external IP, optional DNS name |
+| Pod → host / API server | `from_container` to node IP | source Pod, node or `kube-apiserver` identity |
+
+- `FlowEvent` carries `orig_dst` and `xlate_dst` so Service hops show both the frontend and the backend.
+- hostNetwork Pods are identified by node IP plus the Pod's `containerPort`/`hostPort`, so the ingress shows as its workload, not as the node.
+- External names come from DNS answers: the agent reads sampled UDP/53 responses from CoreDNS and keeps an IP → FQDN map with the record TTL (opt-in, `flows.dns`).
+- The relay builds the path graph from these edges. Inside one process (the ingress, or an app calling another Service), connection-level data shows a likely next hop by time and route config, not a guaranteed one.
+
+**Request level (when an ID exists).** An exact per-request chain needs an ID carried in HTTP headers:
+
+- **Ingress generates it.** pertisk-proxy sets `X-Request-ID` (UUIDv4) and a W3C `traceparent` when the client sent none, forwards both upstream, returns `X-Request-ID` in the response, and writes it with the client IP, route, and upstream `ip:port` to the access log. The relay joins access-log records to flows by upstream `ip:port` + time.
+- **The CNI does not inject headers.** TC eBPF works on packets, and adding bytes to a TCP stream breaks sequence numbers and cannot work for TLS.
+- **The CNI reads headers when visible.** For plaintext HTTP/1.x the datapath reads `x-request-id` and `traceparent` from the first request segment of a flow and attaches them to the flow event (opt-in, `flows.httpHeaders`, bounded to the first 512 bytes). HTTP/2 (HPACK) and TLS stay opaque.
+- **Pods propagate it.** Pod → Service and Pod → Pod hops carry the same ID only if the application forwards incoming headers on outgoing calls (OpenTelemetry SDKs do this by default). Document this as the supported path.
+- **Optional L7 mode, later.** Services annotated `kcni.pertisk.tech/l7: http` are redirected to a node-local pertisk-proxy in transparent mode, which generates the ID when missing, forwards it, and logs each hop with the chosen Pod. Plaintext HTTP/gRPC (h2c) only. This is a Cilium+Envoy-sized feature and stays out of v1.
+
+**Worked example:** `a.com → ingress a → service a → pod a → pod b → db a`
+
+| # | Hop | Seen by | Connection-level record | Request ID |
+| --- | --- | --- | --- | --- |
+| 1 | client → `a.com` VIP | `from_uplink` on the L2 lease holder | client IP:port → VIP:443, Service `ingress-a`, backend = ingress Pod, local or SNAT | ingress creates `X-Request-ID=R` if missing |
+| 2 | VIP → ingress a | ingress access log | route `a.com/`, upstream `service-a` ClusterIP:port | logged with `R` |
+| 3 | ingress a → service a → pod a | host egress `service_nat` (hostNetwork ingress) or `from_container` | ingress workload → ClusterIP `service-a` → `xlate_dst` pod a | `R` read from HTTP/1.x first segment, or joined from the access log by upstream `ip:port` + time |
+| 4 | pod a → pod b | `from_container` on pod a's node, `from_overlay` on pod b's node | workload a → workload b (or via `service-b` with `orig_dst`/`xlate_dst`); one merged edge | `R` only if pod a forwards the header (OpenTelemetry or manual) |
+| 5 | pod b → db a | `from_container`, plus `to_uplink` + masquerade if the DB is outside | workload b → `db-a` Service/Pod, or → external IP/FQDN (`flows.dns`) with pre/post-NAT source | none: database protocols carry no HTTP header; the hop is joined at connection level |
+
+The Trace view for `R` lists hops 1–4 exactly. Hop 5 appears as the connection pod b opened while handling `R`, matched by pod b's identity and time window, and is marked "inferred". The service map shows the same chain as `world → ingress-a → service-a → workload-a → workload-b → db-a` with rates, drops, and policy verdicts on each edge.
+
+UI: the Flows drawer shows the connection chain for a flow; when a request ID is present, a **Trace** view lists every hop with that ID (ingress access log, Service xlate, backend Pod, downstream calls, external egress).
+
 ### 5. Helm
 
 ```yaml
 flows:
   enabled: false
+  dns: false          # map external IPs to FQDNs from CoreDNS answers
+  httpHeaders: false  # read x-request-id / traceparent from plaintext HTTP/1.x
   ringSize: 8192
   eventsPerSecond: 1000
   apiPort: 9965
@@ -151,6 +195,7 @@ ui:
 
 ## Non-goals for v1
 
-- L7 HTTP/gRPC/Kafka parsing, latency percentiles, or tracing.
+- L7 HTTP/gRPC/Kafka parsing beyond reading request-ID headers, latency percentiles, or a tracing backend.
+- Injecting headers from the CNI; the transparent L7 proxy mode is a later phase.
 - Long-term flow storage. Export to Loki/OpenSearch/OTLP is a later option.
 - Editing policies from the UI. The UI is read-only.
