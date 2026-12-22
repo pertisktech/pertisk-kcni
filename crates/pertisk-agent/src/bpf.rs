@@ -1,5 +1,8 @@
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod stale_ct;
 #[cfg(target_os = "linux")]
 pub use linux::{
     Dataplane, EndpointDump, FlowKeyVal, FlowMaps, PolicyProgram, ServiceProgram, ServiceProgram6,

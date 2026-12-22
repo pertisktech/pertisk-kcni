@@ -11,20 +11,22 @@ use aya::programs::links::FdLink;
 use aya::programs::{tc, SchedClassifier, TcAttachType};
 use aya::{Ebpf, EbpfLoader};
 use pertisk_common::{
-    ipv4_lpm_data, Addr6, BackendKey, BackendVal, BackendVal6, Config, CtKey, CtKey6, EndpointV4,
-    EndpointV6, FlowKey, FlowStat, NodeCfg, NodeCfg6, PolicyAllowKey, PolicyAllowKey6,
-    PolicyAllowVal, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData, PolicyLpmData6,
-    PolicyPortKey, RemoteNode, ServiceKey, ServiceKey6, ServiceVal, DROP_SLOTS, ENDPOINT_MAP_MAX,
-    GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION, MAP_BACKENDS, MAP_BACKENDS6, MAP_DROP_COUNT,
-    MAP_ENDPOINTS, MAP_ENDPOINTS6, MAP_EVENTS, MAP_FLOWS, MAP_FLOW_CFG, MAP_FLOW_TRACK,
-    MAP_IFACE_ADDR, MAP_IFACE_ADDR6, MAP_NODECFG, MAP_NODECFG6, MAP_NODE_IP, MAP_NODE_IP6,
-    MAP_PASS_COUNT, MAP_POLICY_ALLOW, MAP_POLICY_CIDR_EG, MAP_POLICY_CIDR_EG6, MAP_POLICY_CIDR_IN,
+    ipv4_lpm_data, Addr6, BackendKey, BackendVal, BackendVal6, Config, CtKey, CtKey6, CtVal,
+    CtVal6, EndpointV4, EndpointV6, FlowKey, FlowStat, NodeCfg, NodeCfg6, PolicyAllowKey,
+    PolicyAllowKey6, PolicyAllowVal, PolicyCidrVal, PolicyCtVal, PolicyEp, PolicyLpmData,
+    PolicyLpmData6, PolicyPortKey, RemoteNode, ServiceKey, ServiceKey6, ServiceVal, DROP_SLOTS,
+    ENDPOINT_MAP_MAX, GENEVE_VNI, MAP_ABI, MAP_ABI_VERSION, MAP_BACKENDS, MAP_BACKENDS6,
+    MAP_CT_FWD, MAP_CT_FWD6, MAP_CT_REV, MAP_CT_REV6, MAP_DROP_COUNT, MAP_ENDPOINTS,
+    MAP_ENDPOINTS6, MAP_EVENTS, MAP_FLOWS, MAP_FLOW_CFG, MAP_FLOW_TRACK, MAP_IFACE_ADDR,
+    MAP_IFACE_ADDR6, MAP_NODECFG, MAP_NODECFG6, MAP_NODE_IP, MAP_NODE_IP6, MAP_PASS_COUNT,
+    MAP_POLICY_ALLOW, MAP_POLICY_CIDR_EG, MAP_POLICY_CIDR_EG6, MAP_POLICY_CIDR_IN,
     MAP_POLICY_CIDR_IN6, MAP_POLICY_CT, MAP_POLICY_CT6, MAP_POLICY_EG, MAP_POLICY_EG6,
     MAP_POLICY_EP, MAP_POLICY_EP6, MAP_POLICY_IN, MAP_POLICY_IN6, MAP_POLICY_PORT, MAP_ROUTES,
     MAP_ROUTES6, MAP_SERVICES, MAP_SERVICES6, MAX_BACKENDS, OVERLAY_IFACE, PROG_FROM_CONTAINER,
     PROG_FROM_OVERLAY, PROG_FROM_UPLINK, PROG_TO_CONTAINER, PROG_TO_UPLINK,
 };
 
+use super::stale_ct::LiveBackends;
 use crate::peers::{self, Peer};
 use tracing::info;
 
@@ -105,6 +107,16 @@ unsafe impl aya::Pod for CtKeyVal {}
 #[derive(Clone, Copy)]
 struct PolicyCtValWrap(PolicyCtVal);
 unsafe impl aya::Pod for PolicyCtValWrap {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct CtValWrap(CtVal);
+unsafe impl aya::Pod for CtValWrap {}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct CtVal6Wrap(CtVal6);
+unsafe impl aya::Pod for CtVal6Wrap {}
 
 #[repr(transparent)]
 #[derive(Clone, Copy)]
@@ -524,8 +536,30 @@ impl Dataplane {
                 }
             }
         }
+        let mut live = LiveBackends::new();
+        for svc in services {
+            live.insert(
+                (svc.vip.octets(), svc.port, svc.proto),
+                svc.backends
+                    .iter()
+                    .take(MAX_BACKENDS as usize)
+                    .map(|(ip, port)| (ip.octets(), *port)),
+            );
+        }
+        let stale = prune_ct::<CtKey6Val, CtVal6Wrap>(self, MAP_CT_FWD6, |k, v| {
+            !live.contains(
+                (k.0.dst, k.0.dport, k.0.proto),
+                (v.0.xlate_ip, v.0.xlate_port),
+            )
+        })? + prune_ct::<CtKey6Val, CtVal6Wrap>(self, MAP_CT_REV6, |k, v| {
+            !live.contains(
+                (v.0.xlate_ip, v.0.xlate_port, k.0.proto),
+                (k.0.src, k.0.sport),
+            )
+        })?;
         info!(
             services = services.len(),
+            stale_ct = stale,
             "programmed IPv6 ClusterIP services"
         );
         Ok(())
@@ -614,7 +648,32 @@ impl Dataplane {
                 }
             }
         }
-        info!(services = services.len(), "programmed Service frontends");
+        let mut live = LiveBackends::new();
+        for svc in services {
+            live.insert(
+                (u32::from(svc.vip), svc.port, svc.proto),
+                svc.backends
+                    .iter()
+                    .take(MAX_BACKENDS as usize)
+                    .map(|(ip, port)| (u32::from(*ip), *port)),
+            );
+        }
+        let stale = prune_ct::<CtKeyVal, CtValWrap>(self, MAP_CT_FWD, |k, v| {
+            !live.contains(
+                (k.0.dst, k.0.dport, k.0.proto),
+                (v.0.xlate_ip, v.0.xlate_port),
+            )
+        })? + prune_ct::<CtKeyVal, CtValWrap>(self, MAP_CT_REV, |k, v| {
+            !live.contains(
+                (v.0.xlate_ip, v.0.xlate_port, k.0.proto),
+                (k.0.src, k.0.sport),
+            )
+        })?;
+        info!(
+            services = services.len(),
+            stale_ct = stale,
+            "programmed Service frontends"
+        );
         Ok(())
     }
 
@@ -1207,6 +1266,34 @@ fn flush_policy_ct6(dp: &mut Dataplane) -> Result<()> {
         let _ = map.remove(&key);
     }
     Ok(())
+}
+
+/// Removes entries for which `stale` holds and returns how many were removed.
+/// The datapath keeps inserting and evicting while we iterate, so entries that
+/// vanish mid-walk are skipped rather than failing the Service sync.
+fn prune_ct<K: aya::Pod, V: aya::Pod>(
+    dp: &mut Dataplane,
+    name: &str,
+    stale: impl Fn(&K, &V) -> bool,
+) -> Result<usize> {
+    let mut map: HashMap<_, K, V> = HashMap::try_from(
+        dp.bpf
+            .map_mut(name)
+            .ok_or_else(|| anyhow!("missing {name} map"))?,
+    )?;
+    let keys: Vec<K> = map
+        .iter()
+        .filter_map(|entry| entry.ok())
+        .filter(|(k, v)| stale(k, v))
+        .map(|(k, _)| k)
+        .collect();
+    let mut removed = 0;
+    for key in &keys {
+        if map.remove(key).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 fn flush_policy_ct(dp: &mut Dataplane) -> Result<()> {
