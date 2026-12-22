@@ -17,9 +17,17 @@ const LEASE_SECS: i32 = 10;
 
 pub fn spawn(client: Client, state: SharedState) {
     tokio::spawn(async move {
+        // While disabled, one successful pass drops this node's VIPs and leases;
+        // after that there is nothing to renew, so skip the per-2s LISTs of
+        // every Service, policy and Lease on every node.
+        let mut released_while_disabled = false;
         loop {
-            if let Err(err) = reconcile(&client, &state).await {
-                warn!(error = %err, "L2 announcement reconcile failed");
+            let enabled = state.lock().await.cfg.l2_announcements;
+            if enabled || !released_while_disabled {
+                match reconcile(&client, &state).await {
+                    Ok(()) => released_while_disabled = !enabled,
+                    Err(err) => warn!(error = %err, "L2 announcement reconcile failed"),
+                }
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }

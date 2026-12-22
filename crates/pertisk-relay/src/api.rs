@@ -92,15 +92,24 @@ impl IntoResponse for ApiError {
 
 type ApiResult<T> = Result<Json<T>, ApiError>;
 
+/// Browsers may split cookies into one `Cookie` field each over HTTP/2 and
+/// HTTP/3, and a proxy can forward them unmerged, so search every field.
+fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|v| cookie_value(Some(v), COOKIE))
+}
+
 async fn caller(app: &App, headers: &HeaderMap) -> Result<Arc<Access>, ApiError> {
-    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     let bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::trim);
     app.auth
-        .resolve(cookie_value(cookie, COOKIE), bearer)
+        .resolve(session_cookie(headers), bearer)
         .await
         .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "authentication required".into()))
 }
@@ -192,8 +201,7 @@ async fn login(State(app): Shared, Json(body): Json<LoginBody>) -> Result<Respon
 }
 
 async fn logout(State(app): Shared, headers: HeaderMap) -> Response {
-    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
-    if let Some(id) = cookie_value(cookie, COOKIE) {
+    if let Some(id) = session_cookie(&headers) {
         app.auth.logout(id);
     }
     let mut resp = StatusCode::NO_CONTENT.into_response();
@@ -605,4 +613,34 @@ async fn cluster(State(app): Shared, headers: HeaderMap) -> ApiResult<Value> {
 
 async fn not_found() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "not found".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cookies(values: &[&str]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for v in values {
+            headers.append(header::COOKIE, HeaderValue::from_str(v).unwrap());
+        }
+        headers
+    }
+
+    #[test]
+    fn session_cookie_searches_every_cookie_field() {
+        let id = Some("abc");
+        assert_eq!(session_cookie(&cookies(&["pertisk_session=abc"])), id);
+        assert_eq!(session_cookie(&cookies(&["cf=1; pertisk_session=abc"])), id);
+        assert_eq!(
+            session_cookie(&cookies(&["cf=1", "pertisk_session=abc"])),
+            id
+        );
+        assert_eq!(
+            session_cookie(&cookies(&["pertisk_session=abc", "cf=1"])),
+            id
+        );
+        assert_eq!(session_cookie(&cookies(&["cf=1", "other=2"])), None);
+        assert_eq!(session_cookie(&HeaderMap::new()), None);
+    }
 }

@@ -28,7 +28,9 @@ use tracing_subscriber::EnvFilter;
     about = "pertisk-kcni flow relay and UI"
 )]
 struct Args {
-    #[arg(long, env = "PERTISK_RELAY_ADDR", default_value = "0.0.0.0:8080")]
+    /// `[::]` accepts IPv4 and IPv6, so both ClusterIPs of a dual-stack Service
+    /// reach the relay. Falls back to `0.0.0.0` when the Pod has no IPv6.
+    #[arg(long, env = "PERTISK_RELAY_ADDR", default_value = "[::]:8080")]
     addr: SocketAddr,
     #[arg(
         long,
@@ -106,14 +108,59 @@ async fn main() -> Result<()> {
         auth: auth::Auth::new(args.auth == "token", args.secure_cookie, Some(kube), shared),
     });
     let router = api::router(app, &args.ui_dir);
-    let listener = tokio::net::TcpListener::bind(args.addr)
-        .await
-        .with_context(|| format!("bind {}", args.addr))?;
-    info!(addr = %args.addr, auth = %args.auth, ui = %args.ui_dir.display(), "relay listening");
+    let listener = bind(args.addr).await?;
+    let addr = listener.local_addr()?;
+    info!(%addr, auth = %args.auth, ui = %args.ui_dir.display(), "relay listening");
     axum::serve(listener, router)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await?;
     Ok(())
+}
+
+async fn bind(addr: SocketAddr) -> Result<tokio::net::TcpListener> {
+    match (
+        tokio::net::TcpListener::bind(addr).await,
+        ipv4_fallback(addr),
+    ) {
+        (Ok(listener), _) => Ok(listener),
+        (Err(err), Some(v4)) => {
+            tracing::warn!(%addr, error = %err, fallback = %v4, "IPv6 bind failed");
+            tokio::net::TcpListener::bind(v4)
+                .await
+                .with_context(|| format!("bind {v4}"))
+        }
+        (Err(err), None) => Err(err).with_context(|| format!("bind {addr}")),
+    }
+}
+
+/// `0.0.0.0:<port>` for an unspecified IPv6 address, so an IPv4-only Pod still
+/// starts with the dual-stack default.
+fn ipv4_fallback(addr: SocketAddr) -> Option<SocketAddr> {
+    (addr.is_ipv6() && addr.ip().is_unspecified())
+        .then(|| SocketAddr::from(([0, 0, 0, 0], addr.port())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unspecified_ipv6_falls_back_to_ipv4() {
+        let addr: SocketAddr = "[::]:8080".parse().unwrap();
+        assert_eq!(ipv4_fallback(addr), Some("0.0.0.0:8080".parse().unwrap()));
+    }
+
+    #[test]
+    fn explicit_addresses_do_not_fall_back() {
+        for addr in [
+            "0.0.0.0:8080",
+            "[::1]:8080",
+            "[fd00::1]:8080",
+            "10.0.0.1:8080",
+        ] {
+            assert_eq!(ipv4_fallback(addr.parse().unwrap()), None, "{addr}");
+        }
+    }
 }

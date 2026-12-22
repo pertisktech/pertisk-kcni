@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -338,10 +338,11 @@ pub fn spawn_watches(client: Client, node_name: String, state: SharedState) {
 
 /// Policy and service syncs LIST every pod, namespace, policy, service and
 /// EndpointSlice in the cluster, and pod status changes every few seconds. So
-/// watch events only mark a sync dirty; one worker per kind runs it at most
-/// once per debounce window, plus a periodic safety resync.
+/// watch events only mark a sync dirty (and only when a field the sync reads
+/// changed); one worker per kind runs it at most once per debounce window, plus
+/// a periodic safety resync.
 const RESYNC_DEBOUNCE: Duration = Duration::from_secs(1);
-const RESYNC_PERIOD: Duration = Duration::from_secs(15);
+const RESYNC_PERIOD: Duration = Duration::from_secs(60);
 
 fn spawn_resync<F, Fut>(what: &'static str, sync: F) -> mpsc::Sender<()>
 where
@@ -395,17 +396,76 @@ async fn change_watch(client: &Client, path: &str, dirty: &[mpsc::Sender<()>]) -
         return Ok(false);
     };
     mark(dirty);
+    let pods = path.ends_with("/pods");
+    let mut seen: HashMap<String, u64> = list
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|obj| (object_key(obj), sync_fingerprint(obj, pods)))
+        .collect();
     let rv = resource_version(&list);
     watch_loop(
         client,
         &format!("{path}?watch=true&resourceVersion={rv}"),
-        |_| {
-            mark(dirty);
+        |event| {
+            let obj = event.get("object").cloned().unwrap_or(Value::Null);
+            let changed = match event_type(&event) {
+                "DELETED" => seen.remove(&object_key(&obj)).is_some(),
+                "ADDED" | "MODIFIED" => {
+                    let print = sync_fingerprint(&obj, pods);
+                    seen.insert(object_key(&obj), print) != Some(print)
+                }
+                _ => false,
+            };
+            if changed {
+                mark(dirty);
+            }
             std::future::ready(Ok(()))
         },
     )
     .await?;
     Ok(true)
+}
+
+fn object_key(obj: &Value) -> String {
+    let meta = |f: &str| {
+        obj.pointer(&format!("/metadata/{f}"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    };
+    format!("{}/{}", meta("namespace"), meta("name"))
+}
+
+/// Hash of what the policy and service syncs read. Kubelets rewrite pod status
+/// (probe conditions, container states) every few seconds; that churn changes
+/// no IP, label or phase, so it must not trigger a cluster-wide relist on
+/// every node.
+fn sync_fingerprint(obj: &Value, pod: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut relevant = obj.clone();
+    if let Some(meta) = relevant.get_mut("metadata").and_then(Value::as_object_mut) {
+        for noisy in ["resourceVersion", "managedFields", "generation"] {
+            meta.remove(noisy);
+        }
+    }
+    if pod {
+        let status = obj.get("status");
+        let keep = |f: &str| {
+            status
+                .and_then(|s| s.get(f))
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        relevant["status"] = serde_json::json!({
+            "phase": keep("phase"),
+            "podIP": keep("podIP"),
+            "podIPs": keep("podIPs"),
+        });
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    relevant.to_string().hash(&mut hasher);
+    hasher.finish()
 }
 
 async fn watch_nodes(client: Client, node_name: String, state: SharedState) -> Result<()> {
@@ -671,4 +731,41 @@ fn urlencoding_lite(value: &str) -> String {
         .replace('%', "%25")
         .replace('=', "%3D")
         .replace(' ', "%20")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pod_status_churn_does_not_change_the_sync_fingerprint() {
+        let pod = json!({
+            "metadata": {"name": "a", "namespace": "ns", "resourceVersion": "1", "labels": {"app": "web"}},
+            "spec": {"nodeName": "wk-1"},
+            "status": {"phase": "Running", "podIP": "10.244.1.5",
+                       "conditions": [{"type": "Ready", "status": "True"}]}
+        });
+        let mut probe = pod.clone();
+        probe["metadata"]["resourceVersion"] = json!("2");
+        probe["status"]["conditions"][0]["status"] = json!("False");
+        assert_eq!(sync_fingerprint(&pod, true), sync_fingerprint(&probe, true));
+
+        let mut relabel = pod.clone();
+        relabel["metadata"]["labels"]["app"] = json!("db");
+        assert_ne!(
+            sync_fingerprint(&pod, true),
+            sync_fingerprint(&relabel, true)
+        );
+        let mut moved = pod.clone();
+        moved["status"]["podIP"] = json!("10.244.1.6");
+        assert_ne!(sync_fingerprint(&pod, true), sync_fingerprint(&moved, true));
+
+        // Non-pod kinds keep status (Service load-balancer ingress matters).
+        let svc = json!({"metadata": {"name": "s"}, "status": {"loadBalancer": {}}});
+        let mut lb = svc.clone();
+        lb["status"]["loadBalancer"] = json!({"ingress": [{"ip": "10.1.1.50"}]});
+        assert_ne!(sync_fingerprint(&svc, false), sync_fingerprint(&lb, false));
+        assert_eq!(object_key(&pod), "ns/a");
+    }
 }
