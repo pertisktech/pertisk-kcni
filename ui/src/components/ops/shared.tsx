@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Server,
   Boxes,
+  FileCog,
   PanelLeftClose,
   PanelLeftOpen,
   ChevronRight,
@@ -66,7 +67,10 @@ const navGroups: { label: string; items: NavItem[] }[] = [
   },
   {
     label: "Cluster",
-    items: [{ to: "/cluster", label: "Cluster", icon: Boxes }],
+    items: [
+      { to: "/cluster", label: "Cluster", icon: Boxes },
+      { to: "/config", label: "Helm config", icon: FileCog },
+    ],
   },
 ];
 const nav = navGroups.flatMap((group) => group.items);

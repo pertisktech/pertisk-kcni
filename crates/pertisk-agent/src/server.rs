@@ -973,7 +973,11 @@ mod tests {
     }
 
     fn pod(name: &str, uid: &str) -> LocalPod {
-        LocalPod { namespace: "kube-system".into(), name: name.into(), uid: uid.into() }
+        LocalPod {
+            namespace: "kube-system".into(),
+            name: name.into(),
+            uid: uid.into(),
+        }
     }
 
     #[test]
@@ -981,8 +985,14 @@ mod tests {
         let replacement = alloc("relay-0", "new");
         assert!(!allocation_of_pod(&replacement, &pod("relay-0", "old")));
         assert!(allocation_of_pod(&replacement, &pod("relay-0", "new")));
-        assert!(allocation_of_pod(&alloc("relay-0", ""), &pod("relay-0", "old")), "legacy alloc without UID");
-        assert!(allocation_of_pod(&replacement, &pod("relay-0", "")), "event without UID");
+        assert!(
+            allocation_of_pod(&alloc("relay-0", ""), &pod("relay-0", "old")),
+            "legacy alloc without UID"
+        );
+        assert!(
+            allocation_of_pod(&replacement, &pod("relay-0", "")),
+            "event without UID"
+        );
         assert!(!allocation_of_pod(&replacement, &pod("relay-1", "")));
     }
 }

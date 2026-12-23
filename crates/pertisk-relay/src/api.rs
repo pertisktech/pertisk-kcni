@@ -24,6 +24,7 @@ use crate::agents::{wall_ms, Agents};
 use crate::auth::{cookie_value, Access, Auth, COOKIE};
 use crate::graph::{self, GraphEdge, GraphNode, Scope};
 use crate::inventory::{Inventory, SharedInventory};
+use crate::kube::Kube;
 use crate::store::{FlowFilter, Store};
 
 const FLOWS_DEFAULT: usize = 500;
@@ -34,7 +35,14 @@ pub struct App {
     pub inventory: SharedInventory,
     pub agents: Agents,
     pub auth: Auth,
+    pub kube: Option<Kube>,
+    /// Release namespace holding the chart's `pertisk-kcni-config` and
+    /// `pertisk-kcni-helm` ConfigMaps.
+    pub namespace: String,
 }
+
+const AGENT_CONFIG_MAP: &str = "pertisk-kcni-config";
+const HELM_CONFIG_MAP: &str = "pertisk-kcni-helm";
 
 type Shared = State<Arc<App>>;
 
@@ -54,6 +62,7 @@ pub fn router(app: Arc<App>, ui_dir: &FsPath) -> Router {
         .route("/api/v1/traffic", get(traffic))
         .route("/api/v1/workloads/{namespace}/{name}", get(workload))
         .route("/api/v1/cluster", get(cluster))
+        .route("/api/v1/config", get(config))
         .route("/api/{*rest}", get(not_found))
         .route("/healthz", get(|| async { "ok\n" }))
         .with_state(app);
@@ -608,6 +617,33 @@ async fn cluster(State(app): Shared, headers: HeaderMap) -> ApiResult<Value> {
         "relay_version": env!("CARGO_PKG_VERSION"),
         "agent_versions": versions,
         "auth_mode": auth_mode(&app),
+    })))
+}
+
+/// `{ "data": {...} }` for a present ConfigMap, `{ "data": null }` when it is
+/// absent, `{ "error": "..." }` when it cannot be read (for example RBAC).
+async fn config_map(kube: Option<&Kube>, namespace: &str, name: &str) -> Value {
+    let Some(kube) = kube else {
+        return json!({ "error": "no Kubernetes client" });
+    };
+    let path = format!("/api/v1/namespaces/{namespace}/configmaps/{name}");
+    match kube.get_optional(&path).await {
+        Ok(cm) => json!({ "data": cm.and_then(|cm| cm.get("data").cloned()) }),
+        Err(err) => json!({ "error": format!("{err:#}") }),
+    }
+}
+
+async fn config(State(app): Shared, headers: HeaderMap) -> ApiResult<Value> {
+    caller(&app, &headers).await?;
+    let kube = app.kube.as_ref();
+    let (helm, agent) = tokio::join!(
+        config_map(kube, &app.namespace, HELM_CONFIG_MAP),
+        config_map(kube, &app.namespace, AGENT_CONFIG_MAP),
+    );
+    Ok(Json(json!({
+        "namespace": app.namespace,
+        "helm": helm,
+        "agent_config": agent,
     })))
 }
 

@@ -1,5 +1,6 @@
 import type {
   ClusterResponse,
+  ConfigResponse,
   DropsResponse,
   FlowsResponse,
   GraphResponse,
@@ -178,6 +179,8 @@ export const api = {
     ),
   cluster: (signal?: AbortSignal) =>
     request<ClusterResponse>("/api/v1/cluster", { ...(signal && { signal }) }),
+  config: (signal?: AbortSignal) =>
+    request<ConfigResponse>("/api/v1/config", { ...(signal && { signal }) }),
   session: () => request<SessionResponse>("/api/v1/session", { redirectOn401: false }),
   login: (token: string) =>
     request<LoginResponse>("/api/v1/login", {

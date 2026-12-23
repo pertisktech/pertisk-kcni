@@ -140,7 +140,9 @@ async fn reconcile(
             held.insert(key);
         }
     }
-    loop_state.leases.retain(|name, _| wanted_leases.contains(name));
+    loop_state
+        .leases
+        .retain(|name, _| wanted_leases.contains(name));
     for (iface, ip) in previous.difference(&held) {
         let _ = net::del_vip(iface, *ip);
         info!(iface = %iface, ip = %ip, "withdrew L2 VIP");

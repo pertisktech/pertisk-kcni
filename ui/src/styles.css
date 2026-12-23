@@ -4457,3 +4457,7 @@
 .data-table.flows-table .identity-label {
   max-width: 220px;
 }
+.config-values {
+  max-height: 640px;
+  overflow: auto;
+}

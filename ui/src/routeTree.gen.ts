@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ClusterRouteImport } from './routes/cluster'
+import { Route as ConfigRouteImport } from './routes/config'
 import { Route as DropsRouteImport } from './routes/drops'
 import { Route as FlowsRouteImport } from './routes/flows'
 import { Route as LoginRouteImport } from './routes/login'
@@ -28,6 +29,11 @@ const IndexRoute = IndexRouteImport.update({
 const ClusterRoute = ClusterRouteImport.update({
   id: '/cluster',
   path: '/cluster',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConfigRoute = ConfigRouteImport.update({
+  id: '/config',
+  path: '/config',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DropsRoute = DropsRouteImport.update({
@@ -74,6 +80,7 @@ const WorkloadsNamespaceNameRoute = WorkloadsNamespaceNameRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/cluster': typeof ClusterRoute
+  '/config': typeof ConfigRoute
   '/drops': typeof DropsRoute
   '/flows': typeof FlowsRoute
   '/login': typeof LoginRoute
@@ -86,6 +93,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/cluster': typeof ClusterRoute
+  '/config': typeof ConfigRoute
   '/drops': typeof DropsRoute
   '/flows': typeof FlowsRoute
   '/login': typeof LoginRoute
@@ -99,6 +107,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/cluster': typeof ClusterRoute
+  '/config': typeof ConfigRoute
   '/drops': typeof DropsRoute
   '/flows': typeof FlowsRoute
   '/login': typeof LoginRoute
@@ -113,6 +122,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/cluster'
+    | '/config'
     | '/drops'
     | '/flows'
     | '/login'
@@ -125,6 +135,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/cluster'
+    | '/config'
     | '/drops'
     | '/flows'
     | '/login'
@@ -137,6 +148,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/cluster'
+    | '/config'
     | '/drops'
     | '/flows'
     | '/login'
@@ -150,6 +162,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ClusterRoute: typeof ClusterRoute
+  ConfigRoute: typeof ConfigRoute
   DropsRoute: typeof DropsRoute
   FlowsRoute: typeof FlowsRoute
   LoginRoute: typeof LoginRoute
@@ -174,6 +187,13 @@ declare module '@tanstack/react-router' {
       path: '/cluster'
       fullPath: '/cluster'
       preLoaderRoute: typeof ClusterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/config': {
+      id: '/config'
+      path: '/config'
+      fullPath: '/config'
+      preLoaderRoute: typeof ConfigRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/drops': {
@@ -238,6 +258,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ClusterRoute: ClusterRoute,
+  ConfigRoute: ConfigRoute,
   DropsRoute: DropsRoute,
   FlowsRoute: FlowsRoute,
   LoginRoute: LoginRoute,

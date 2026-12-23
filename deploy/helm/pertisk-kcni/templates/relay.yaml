@@ -54,6 +54,35 @@ subjects:
     name: {{ include "pertisk-kcni.relayName" . }}
     namespace: {{ .Release.Namespace }}
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "pertisk-kcni.relayName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pertisk-kcni.relayLabels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["pertisk-kcni-config", "pertisk-kcni-helm"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "pertisk-kcni.relayName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pertisk-kcni.relayLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "pertisk-kcni.relayName" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pertisk-kcni.relayName" . }}
+    namespace: {{ .Release.Namespace }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

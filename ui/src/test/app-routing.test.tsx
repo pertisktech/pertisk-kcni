@@ -4,13 +4,20 @@ import { describe, expect, it } from "vitest";
 import { routeTree } from "@/routeTree.gen";
 
 describe("App routing", () => {
-  it.each(["/map", "/flows", "/traffic", "/services", "/drops", "/nodes", "/cluster", "/login"])(
-    "matches the %s page",
-    (path) => {
-      const router = createRouter({ routeTree });
-      expect(router.matchRoutes(path).at(-1)?.routeId).toBe(path);
-    },
-  );
+  it.each([
+    "/map",
+    "/flows",
+    "/traffic",
+    "/services",
+    "/drops",
+    "/nodes",
+    "/cluster",
+    "/config",
+    "/login",
+  ])("matches the %s page", (path) => {
+    const router = createRouter({ routeTree });
+    expect(router.matchRoutes(path).at(-1)?.routeId).toBe(path);
+  });
 
   it("matches the overview at /", () => {
     const router = createRouter({ routeTree });

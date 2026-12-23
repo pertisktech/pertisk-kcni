@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -70,22 +70,96 @@ pub fn spawn(client: Client, state: SharedState) {
         }
     });
     tokio::spawn(async move {
+        let mut pass: u64 = 0;
         loop {
+            if pass % FULL_RESYNC_EVERY == 0 {
+                forget_published(None);
+            }
+            pass += 1;
             if let Err(err) = publish_node(&client, &state).await {
                 warn!(error = %err, "KcniNode publish failed");
             }
             if let Err(err) = republish_endpoints(&client, &state).await {
                 warn!(error = %err, "KcniEndpoint republish failed");
             }
-            if let Err(err) = gc_nodes(&client, &state).await {
-                warn!(error = %err, "KcniNode GC failed");
+            if let Err(err) = leader_duties(&client, &state).await {
+                warn!(error = %err, "KcniNode GC / KcniCluster status failed");
             }
-            if let Err(err) = publish_cluster_status(&client, &state).await {
-                warn!(error = %err, "KcniCluster status publish failed");
-            }
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            tokio::time::sleep(PUBLISH_EVERY).await;
         }
     });
+}
+
+/// New endpoints are published from CNI ADD; this loop only resyncs.
+const PUBLISH_EVERY: Duration = Duration::from_secs(30);
+/// Every Nth pass re-checks that published objects still exist (ownerRef GC
+/// or a manual delete removes them behind our back).
+const FULL_RESYNC_EVERY: u64 = 10;
+
+/// Hash of the last status written per object path. Statuses carry no
+/// timestamps, so an equal hash means the PATCH would change nothing.
+static PUBLISHED: std::sync::Mutex<Option<HashMap<String, u64>>> = std::sync::Mutex::new(None);
+
+fn body_hash(body: &Value) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    body.to_string().hash(&mut hasher);
+    hasher.finish()
+}
+
+fn already_published(path: &str, hash: u64) -> bool {
+    let guard = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().and_then(|m| m.get(path)) == Some(&hash)
+}
+
+fn remember_published(path: &str, hash: u64) {
+    let mut guard = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .get_or_insert_with(HashMap::new)
+        .insert(path.to_string(), hash);
+}
+
+/// Forget one path, or everything with `None`.
+fn forget_published(path: Option<&str>) {
+    let mut guard = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+    match (guard.as_mut(), path) {
+        (Some(map), Some(path)) => {
+            map.remove(path);
+        }
+        (Some(map), None) => map.clear(),
+        (None, _) => {}
+    }
+}
+
+/// Ensure the object exists and PATCH its status unless the same status was
+/// already written.
+async fn publish_status(
+    client: &Client,
+    object_path: &str,
+    status_path: &str,
+    name: &str,
+    namespaced: Option<(&str, &str)>,
+    body: Value,
+) -> Result<()> {
+    let hash = body_hash(&json!([body, namespaced.map(|(_, uid)| uid)]));
+    if already_published(status_path, hash) {
+        return Ok(());
+    }
+    let result = async {
+        ensure_named(client, object_path, name, namespaced).await?;
+        client.patch_json(status_path, &body).await
+    }
+    .await;
+    match result {
+        Ok(_) => {
+            remember_published(status_path, hash);
+            Ok(())
+        }
+        Err(err) => {
+            forget_published(Some(status_path));
+            Err(err)
+        }
+    }
 }
 
 async fn watch_cluster(client: Client, state: SharedState) -> Result<()> {
@@ -145,19 +219,21 @@ async fn apply_live_cluster(client: &Client, state: &SharedState) -> Result<()> 
 
 pub async fn publish_node(client: &Client, state: &SharedState) -> Result<()> {
     let (name, status) = node_status(client, state).await?;
-    ensure_named(client, &node_path(&name), &name, None).await?;
-    client
-        .patch_json(
-            &node_status_path(&name),
-            &json!({
-                "apiVersion": format!("{GROUP}/{VERSION}"),
-                "kind": "KcniNode",
-                "metadata": { "name": name },
-                "status": status,
-            }),
-        )
-        .await?;
-    Ok(())
+    let body = json!({
+        "apiVersion": format!("{GROUP}/{VERSION}"),
+        "kind": "KcniNode",
+        "metadata": { "name": name },
+        "status": status,
+    });
+    publish_status(
+        client,
+        &node_path(&name),
+        &node_status_path(&name),
+        &name,
+        None,
+        body,
+    )
+    .await
 }
 
 async fn node_status(client: &Client, state: &SharedState) -> Result<(String, KcniNodeStatus)> {
@@ -287,31 +363,28 @@ pub async fn publish_endpoint(
         },
         conditions: vec![condition("Ready", true, "Programmed", "")],
     };
-    ensure_named(
+    let body = json!({
+        "apiVersion": format!("{GROUP}/{VERSION}"),
+        "kind": "KcniEndpoint",
+        "metadata": { "name": name, "namespace": namespace },
+        "status": status,
+    });
+    publish_status(
         client,
         &endpoint_path(namespace, name),
+        &endpoint_status_path(namespace, name),
         name,
         Some((namespace, uid.as_str())),
+        body,
     )
-    .await?;
-    client
-        .patch_json(
-            &endpoint_status_path(namespace, name),
-            &json!({
-                "apiVersion": format!("{GROUP}/{VERSION}"),
-                "kind": "KcniEndpoint",
-                "metadata": { "name": name, "namespace": namespace },
-                "status": status,
-            }),
-        )
-        .await?;
-    Ok(())
+    .await
 }
 
 pub async fn delete_endpoint(client: &Client, namespace: &str, name: &str) -> Result<()> {
     if namespace.is_empty() || name.is_empty() {
         return Ok(());
     }
+    forget_published(Some(&endpoint_status_path(namespace, name)));
     client.delete(&endpoint_path(namespace, name)).await
 }
 
@@ -333,40 +406,9 @@ async fn republish_endpoints(client: &Client, state: &SharedState) -> Result<()>
     Ok(())
 }
 
-async fn gc_nodes(client: &Client, state: &SharedState) -> Result<()> {
-    let Some(list) = client.get_optional(&nodes_path()).await? else {
-        return Ok(());
-    };
-    let live = client.list_nodes().await?;
-    let live_names: Vec<String> = live
-        .get("items")
-        .and_then(|v| v.as_array())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|n| n.pointer("/metadata/name")?.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    if let Some(items) = list.get("items").and_then(|v| v.as_array()) {
-        for item in items {
-            let name = item
-                .pointer("/metadata/name")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
-            if !name.is_empty() && !live_names.iter().any(|n| n == name) {
-                client.delete(&node_path(name)).await?;
-            }
-        }
-    }
-    let _ = state;
-    Ok(())
-}
-
-async fn publish_cluster_status(client: &Client, state: &SharedState) -> Result<()> {
-    let Some(cluster) = client.get_optional(&pertisk_api::cluster_path()).await? else {
-        return Ok(());
-    };
+/// Cluster-wide work done by one agent (lowest node name): drop KcniNodes of
+/// deleted Nodes and publish KcniCluster status.
+async fn leader_duties(client: &Client, state: &SharedState) -> Result<()> {
     let local = {
         let guard = state.lock().await;
         guard.cfg.node_name.clone()
@@ -386,10 +428,38 @@ async fn publish_cluster_status(client: &Client, state: &SharedState) -> Result<
     if names.first().map(|n| n.as_str()) != Some(local.as_str()) {
         return Ok(());
     }
-    let knodes = client
-        .get_optional(&nodes_path())
-        .await?
-        .unwrap_or(json!({"items":[]}));
+    let Some(knodes) = client.get_optional(&nodes_path()).await? else {
+        return Ok(());
+    };
+    gc_nodes(client, &knodes, &names).await?;
+    let Some(cluster) = client.get_optional(&pertisk_api::cluster_path()).await? else {
+        return Ok(());
+    };
+    publish_cluster_status(client, &cluster, &names, &knodes).await
+}
+
+async fn gc_nodes(client: &Client, knodes: &Value, live_names: &[String]) -> Result<()> {
+    if let Some(items) = knodes.get("items").and_then(|v| v.as_array()) {
+        for item in items {
+            let name = item
+                .pointer("/metadata/name")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            if !name.is_empty() && !live_names.iter().any(|n| n == name) {
+                forget_published(Some(&node_status_path(name)));
+                client.delete(&node_path(name)).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn publish_cluster_status(
+    client: &Client,
+    cluster: &Value,
+    names: &[String],
+    knodes: &Value,
+) -> Result<()> {
     let mut ready = 0;
     if let Some(items) = knodes.get("items").and_then(|v| v.as_array()) {
         for item in items {
@@ -436,17 +506,22 @@ async fn publish_cluster_status(client: &Client, state: &SharedState) -> Result<
             ),
         ],
     };
-    client
-        .patch_json(
-            &pertisk_api::cluster_status_path(),
-            &json!({
-                "apiVersion": format!("{GROUP}/{VERSION}"),
-                "kind": "KcniCluster",
-                "metadata": { "name": CLUSTER_NAME },
-                "status": status,
-            }),
-        )
-        .await?;
+    let path = pertisk_api::cluster_status_path();
+    let body = json!({
+        "apiVersion": format!("{GROUP}/{VERSION}"),
+        "kind": "KcniCluster",
+        "metadata": { "name": CLUSTER_NAME },
+        "status": status,
+    });
+    let hash = body_hash(&body);
+    if already_published(&path, hash) {
+        return Ok(());
+    }
+    if let Err(err) = client.patch_json(&path, &body).await {
+        forget_published(Some(&path));
+        return Err(err);
+    }
+    remember_published(&path, hash);
     Ok(())
 }
 
@@ -560,5 +635,24 @@ pub async fn mark_node_not_ready(client: &Client, node_name: &str) -> Result<()>
             }),
         )
         .await?;
+    forget_published(Some(&node_status_path(node_name)));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_status_is_not_rewritten_until_forgotten() {
+        let path = "/test/kcninodes/memo/status";
+        let a = body_hash(&json!({"status": {"endpointCount": 3}}));
+        let b = body_hash(&json!({"status": {"endpointCount": 4}}));
+        assert!(!already_published(path, a));
+        remember_published(path, a);
+        assert!(already_published(path, a));
+        assert!(!already_published(path, b), "changed status is written");
+        forget_published(Some(path));
+        assert!(!already_published(path, a), "forgotten path is rewritten");
+    }
 }

@@ -251,6 +251,18 @@ export interface ClusterResponse {
   auth_mode: AuthMode;
 }
 
+/** A ConfigMap's `data`; `null` when it does not exist, `error` when unreadable. */
+export interface ConfigMapResult {
+  data?: Record<string, string> | null;
+  error?: string;
+}
+
+export interface ConfigResponse {
+  namespace: string;
+  helm: ConfigMapResult;
+  agent_config: ConfigMapResult;
+}
+
 export interface SessionResponse {
   auth_mode: AuthMode;
   authenticated: boolean;

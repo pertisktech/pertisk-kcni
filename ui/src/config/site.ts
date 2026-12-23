@@ -1,7 +1,7 @@
 export const site = {
-  name: "pertisk-kcni",
+  name: "Pertisk KCNI",
   tagline: "Network flows and service map",
-  description: "Live network flows, service map, drops and policy for the pertisk-kcni CNI.",
+  description: "Live network flows, service map, drops and policy for the Pertisk KCNI CNI.",
   version: "0.1.0",
   /** localStorage key that remembers the chosen light/dark appearance (see public/theme-init.js). */
   appearanceKey: "pertisk-kcni-appearance",

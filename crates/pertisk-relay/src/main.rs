@@ -105,7 +105,14 @@ async fn main() -> Result<()> {
         store,
         inventory: Arc::clone(&shared),
         agents,
-        auth: auth::Auth::new(args.auth == "token", args.secure_cookie, Some(kube), shared),
+        auth: auth::Auth::new(
+            args.auth == "token",
+            args.secure_cookie,
+            Some(kube.clone()),
+            shared,
+        ),
+        kube: Some(kube),
+        namespace: args.agent_namespace.clone(),
     });
     let router = api::router(app, &args.ui_dir);
     let listener = bind(args.addr).await?;
