@@ -42,13 +42,15 @@ agent:
     - operator: Exists
   nodeSelector:
     kubernetes.io/os: linux
+  # The kernel charges the preallocated eBPF maps (~100Mi dual-stack, vmalloc)
+  # to the agent's cgroup when it creates them after a boot; 128Mi OOM-killed it.
   resources:
     requests:
       cpu: 50m
-      memory: 64Mi
+      memory: 128Mi
     limits:
       cpu: 500m
-      memory: 128Mi
+      memory: 256Mi
   securityContext:
     privileged: true
   hostPaths:
