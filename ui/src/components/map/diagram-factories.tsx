@@ -1,8 +1,5 @@
-import {
-  AbstractReactFactory,
-  type DiagramEngine,
-  type GenerateWidgetEvent,
-} from "@projectstorm/react-diagrams";
+import { AbstractReactFactory, type GenerateWidgetEvent } from "@projectstorm/react-canvas-core";
+import type { DiagramEngine } from "@projectstorm/react-diagrams-core";
 import {
   LINK_TYPE,
   NODE_TYPE,

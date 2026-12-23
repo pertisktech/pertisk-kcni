@@ -24,20 +24,13 @@
     },
     "@projectstorm/react-diagrams-core": {
       "react": "$react"
-    },
-    "@projectstorm/react-diagrams-defaults": {
-      "react": "$react"
-    },
-    "@projectstorm/react-diagrams-routing": {
-      "react": "$react"
     }
   },
   "dependencies": {
-    "@emotion/react": "^11.14.0",
-    "@emotion/styled": "^11.14.1",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
-    "@projectstorm/react-diagrams": "^7.0.4",
+    "@projectstorm/react-canvas-core": "^7.0.3",
+    "@projectstorm/react-diagrams-core": "^7.0.3",
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-slot": "^1.2.4",
     "@tanstack/react-router": "1.170.41",

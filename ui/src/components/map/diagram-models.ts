@@ -3,8 +3,7 @@ import {
   NodeModel,
   PortModel,
   PortModelAlignment,
-  type DefaultLinkModelOptions,
-} from "@projectstorm/react-diagrams";
+} from "@projectstorm/react-diagrams-core";
 import type { GraphEdge, GraphNode } from "@/lib/api-types";
 
 export const NODE_TYPE = "pertisk-node";
@@ -63,7 +62,7 @@ export class ServiceLinkModel extends LinkModel {
   view: ViewState = { selected: false, faded: false };
 
   constructor(graph: GraphEdge, width: number) {
-    super({ type: LINK_TYPE, id: linkModelId(graph.id), locked: true } as DefaultLinkModelOptions);
+    super({ type: LINK_TYPE, id: linkModelId(graph.id), locked: true });
     this.graph = graph;
     this.width = width;
   }

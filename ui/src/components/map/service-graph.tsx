@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import createEngine, { CanvasWidget, DiagramModel } from "@projectstorm/react-diagrams";
+import { CanvasWidget, SelectionBoxLayerFactory } from "@projectstorm/react-canvas-core";
+import {
+  DefaultDiagramState,
+  DiagramEngine,
+  DiagramModel,
+  LinkLayerFactory,
+  NodeLayerFactory,
+} from "@projectstorm/react-diagrams-core";
 import type { GraphEdge, GraphNode } from "@/lib/api-types";
 import { edgeWidth, graphSignature } from "@/lib/graph-style";
 import {
@@ -19,9 +26,16 @@ const FIT = { margin: 48, maxZoom: 1.25 };
 const CLICK_SLOP = 4;
 
 function createDiagramEngine() {
-  const engine = createEngine({ registerDefaultDeleteItemsAction: false });
+  const engine = new DiagramEngine({ registerDefaultDeleteItemsAction: false });
+  const layers = engine.getLayerFactories();
+  // The core layer factories are typed against their concrete layer models.
+  type LayerFactory = Parameters<typeof layers.registerFactory>[0];
+  layers.registerFactory(new NodeLayerFactory() as unknown as LayerFactory);
+  layers.registerFactory(new LinkLayerFactory() as unknown as LayerFactory);
+  layers.registerFactory(new SelectionBoxLayerFactory());
   engine.getNodeFactories().registerFactory(new ServiceNodeFactory());
   engine.getLinkFactories().registerFactory(new ServiceLinkFactory());
+  engine.getStateMachine().pushState(new DefaultDiagramState());
   engine.setModel(new DiagramModel());
   return engine;
 }

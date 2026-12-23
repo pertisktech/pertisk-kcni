@@ -1,4 +1,4 @@
-import { PortWidget, type DiagramEngine } from "@projectstorm/react-diagrams";
+import { PortWidget, type DiagramEngine } from "@projectstorm/react-diagrams-core";
 import { KindIcon } from "@/components/ops/shared";
 import { formatRate } from "@/lib/format";
 import { edgeLabel, linkGeometry, nodeDisplayLabel } from "@/lib/graph-style";
@@ -51,8 +51,12 @@ export function ServiceLinkWidget({ link }: { link: ServiceLinkModel }) {
   const source = link.getSourcePort();
   const target = link.getTargetPort();
   if (!source || !target) return null;
-  const from = source.getCenter();
-  const to = target.getCenter();
+  // Port DOM measurements go stale under CSS transforms such as page
+  // transitions; the card size is fixed, so derive anchors from positions.
+  const s = source.getNode();
+  const t = target.getNode();
+  const from = { x: s.getX() + NODE_WIDTH, y: s.getY() + NODE_HEIGHT / 2 };
+  const to = { x: t.getX(), y: t.getY() + NODE_HEIGHT / 2 };
   const { path, mid, angle } = linkGeometry(from, to);
   const label = edgeLabel(link.graph);
   const labelWidth = label.length * 6.2 + 12;
