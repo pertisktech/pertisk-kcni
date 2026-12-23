@@ -15,7 +15,6 @@ import {
 } from "@/components/ops/shared";
 import { FlowDrawer, VerdictBadge } from "@/components/ops/flow-components";
 import { useScope } from "@/components/ops/scope";
-import { useTheme } from "@/components/ops/theme";
 import { ServiceGraph, type GraphSelection } from "@/components/map/service-graph";
 import { api } from "@/lib/api";
 import type { Flow, GraphEdge, GraphNode, GraphResponse } from "@/lib/api-types";
@@ -169,7 +168,6 @@ function EdgePanel({ edge, graph }: { edge: GraphEdge; graph: GraphResponse }) {
 
 export function MapPage() {
   usePageTitle("Service map");
-  const theme = useTheme();
   const { namespace, windowS } = useScope();
   const [selection, setSelection] = useState<GraphSelection>(null);
   const [layoutNonce, setLayoutNonce] = useState(0);
@@ -241,7 +239,6 @@ export function MapPage() {
           <ServiceGraph
             nodes={nodes}
             edges={edges}
-            theme={theme}
             selection={selection}
             onSelect={setSelection}
             layoutNonce={layoutNonce}

@@ -19,6 +19,12 @@ Object.defineProperty(window, "matchMedia", {
   }),
 });
 
+// jsdom has no PointerEvent, so fireEvent.pointer* would drop clientX/clientY.
+if (typeof window.PointerEvent === "undefined") {
+  class PointerEventPolyfill extends MouseEvent {}
+  Object.defineProperty(window, "PointerEvent", { writable: true, value: PointerEventPolyfill });
+}
+
 // Recent Node versions expose an experimental global `localStorage` that is
 // undefined without --localstorage-file and shadows jsdom's implementation.
 class MemoryStorage implements Storage {
