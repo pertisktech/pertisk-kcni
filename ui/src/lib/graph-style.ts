@@ -1,15 +1,15 @@
 import type { GraphEdge, GraphNode } from "./api-types";
-import { formatRate } from "./format";
+import { formatBytesRate } from "./format";
 
-/** Edge width 1.5–8px on a log scale of flows/s relative to the busiest edge. */
-export function edgeWidth(flowsPerS: number, maxFlowsPerS: number): number {
-  if (!(flowsPerS > 0) || !(maxFlowsPerS > 0)) return 1.5;
-  const t = Math.log1p(flowsPerS) / Math.log1p(maxFlowsPerS);
+/** Edge width 1.5–8px on a log scale of throughput relative to the busiest edge. */
+export function edgeWidth(bytesPerS: number, maxBytesPerS: number): number {
+  if (!(bytesPerS > 0) || !(maxBytesPerS > 0)) return 1.5;
+  const t = Math.log1p(bytesPerS) / Math.log1p(maxBytesPerS);
   return Math.round((1.5 + Math.min(1, t) * 6.5) * 10) / 10;
 }
 
 export function edgeLabel(edge: GraphEdge): string {
-  return `${formatRate(edge.flows_per_s)}/s`;
+  return formatBytesRate(edge.bytes_per_s);
 }
 
 export function nodeDisplayLabel(node: GraphNode): string {

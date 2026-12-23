@@ -24,6 +24,7 @@ describe("format helpers", () => {
   it("formats rates with one decimal and counts with separators", () => {
     expect(formatRate(3.14159)).toBe("3.1");
     expect(formatRate(0)).toBe("0.0");
+    expect(formatRate(0.0378)).toBe("0.038");
     expect(formatRate(12345.67)).toBe("12,345.7");
     expect(formatRate(Number.NaN)).toBe("—");
     expect(formatNumber(1234567)).toBe("1,234,567");

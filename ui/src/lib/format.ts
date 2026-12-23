@@ -20,9 +20,12 @@ export function formatBytesRate(bytesPerSecond: number | null | undefined): stri
   return text === "—" ? text : `${text}/s`;
 }
 
-/** Rate with one decimal: 3.14159 → "3.1". */
+/** Rate with one decimal: 3.14159 → "3.1"; rates under 0.1 keep two significant digits. */
 export function formatRate(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (value > 0 && value < 0.1) {
+    return value.toLocaleString("en-US", { maximumSignificantDigits: 2 });
+  }
   return value.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 

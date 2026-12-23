@@ -10,6 +10,8 @@ import {
 import type { GraphEdge, GraphNode } from "@/lib/api-types";
 import { edgeWidth, graphSignature } from "@/lib/graph-style";
 import {
+  NODE_HEIGHT,
+  NODE_WIDTH,
   ServiceLinkModel,
   ServiceNodeModel,
   linkModelId,
@@ -67,8 +69,37 @@ export function ServiceGraph({
   const layoutRun = useRef(0);
   const pointerDown = useRef<{ x: number; y: number } | null>(null);
 
+  const pendingFit = useRef(false);
+
   const fit = () => {
-    if (nodeModels.current.size) engine.zoomToFitNodes(FIT);
+    if (!nodeModels.current.size) return;
+    const el = canvasRef.current;
+    if (!el || el.clientWidth === 0 || el.clientHeight === 0) {
+      pendingFit.current = true;
+      return;
+    }
+    pendingFit.current = false;
+    // DiagramEngine.zoomToFitNodes adds the margin unscaled and drifts right.
+    let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+    nodeModels.current.forEach((n) => {
+      minX = Math.min(minX, n.getX());
+      minY = Math.min(minY, n.getY());
+      maxX = Math.max(maxX, n.getX() + NODE_WIDTH);
+      maxY = Math.max(maxY, n.getY() + NODE_HEIGHT);
+    });
+    const width = el.clientWidth - FIT.margin * 2;
+    const height = el.clientHeight - FIT.margin * 2;
+    const zoom = Math.max(
+      0.05,
+      Math.min(width / (maxX - minX), height / (maxY - minY), FIT.maxZoom),
+    );
+    const model = engine.getModel();
+    model.setZoomLevel(zoom * 100);
+    model.setOffset(
+      (el.clientWidth - (maxX - minX) * zoom) / 2 - minX * zoom,
+      (el.clientHeight - (maxY - minY) * zoom) / 2 - minY * zoom,
+    );
+    engine.repaintCanvas();
   };
 
   const relayout = async () => {
@@ -147,9 +178,9 @@ export function ServiceGraph({
         model.addNode(node);
       }
     }
-    const max = Math.max(0, ...valid.map((e) => e.flows_per_s));
+    const max = Math.max(0, ...valid.map((e) => e.bytes_per_s));
     for (const e of valid) {
-      const width = edgeWidth(e.flows_per_s, max);
+      const width = edgeWidth(e.bytes_per_s, max);
       const existing = linkMap.get(e.id);
       if (existing) {
         existing.graph = e;
@@ -191,6 +222,18 @@ export function ServiceGraph({
     if (fitNonce > 0) fit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitNonce]);
+
+  // A fit requested while the canvas had no size (hidden or still mounting) runs once it does.
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (pendingFit.current) fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The dotted grid follows pan and zoom.
   useEffect(() => {

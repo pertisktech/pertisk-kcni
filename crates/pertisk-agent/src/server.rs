@@ -351,10 +351,7 @@ pub async fn cleanup_pod(state: &SharedState, pod: &LocalPod) -> Result<()> {
         guard
             .ipam
             .allocations()
-            .filter(|alloc| {
-                (!pod.uid.is_empty() && alloc.pod_uid == pod.uid)
-                    || (alloc.pod_namespace == pod.namespace && alloc.pod_name == pod.name)
-            })
+            .filter(|alloc| allocation_of_pod(alloc, pod))
             .map(|alloc| (alloc.container_id.clone(), alloc.ifname.clone()))
             .collect()
     };
@@ -363,6 +360,16 @@ pub async fn cleanup_pod(state: &SharedState, pod: &LocalPod) -> Result<()> {
         del(state, &container_id, &ifname, "").await?;
     }
     Ok(())
+}
+
+/// A pod recreated under the same name (StatefulSet-style `-0`) is often
+/// ADDed before the old pod's DELETED event arrives, so the name only
+/// identifies the pod when either side has no UID.
+fn allocation_of_pod(alloc: &pertisk_common::ipam::Allocation, pod: &LocalPod) -> bool {
+    if !pod.uid.is_empty() && !alloc.pod_uid.is_empty() {
+        return alloc.pod_uid == pod.uid;
+    }
+    alloc.pod_namespace == pod.namespace && alloc.pod_name == pod.name
 }
 
 async fn handle_client(stream: UnixStream, state: SharedState, hub: Arc<Hub>) -> Result<()> {
@@ -951,4 +958,31 @@ fn fmt_mac(mac: [u8; 6]) -> String {
         "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alloc(name: &str, uid: &str) -> pertisk_common::ipam::Allocation {
+        serde_json::from_value(serde_json::json!({
+            "container_id": format!("c-{uid}"), "ifname": "eth0", "ip": "10.244.1.5",
+            "pod_namespace": "kube-system", "pod_name": name, "pod_uid": uid,
+        }))
+        .unwrap()
+    }
+
+    fn pod(name: &str, uid: &str) -> LocalPod {
+        LocalPod { namespace: "kube-system".into(), name: name.into(), uid: uid.into() }
+    }
+
+    #[test]
+    fn deleting_old_pod_keeps_same_name_replacement() {
+        let replacement = alloc("relay-0", "new");
+        assert!(!allocation_of_pod(&replacement, &pod("relay-0", "old")));
+        assert!(allocation_of_pod(&replacement, &pod("relay-0", "new")));
+        assert!(allocation_of_pod(&alloc("relay-0", ""), &pod("relay-0", "old")), "legacy alloc without UID");
+        assert!(allocation_of_pod(&replacement, &pod("relay-0", "")), "event without UID");
+        assert!(!allocation_of_pod(&replacement, &pod("relay-1", "")));
+    }
 }

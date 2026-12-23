@@ -46,6 +46,8 @@ export class ServiceNodeModel extends NodeModel {
   constructor(graph: GraphNode) {
     super({ type: NODE_TYPE, id: nodeModelId(graph.id) });
     this.graph = graph;
+    this.width = NODE_WIDTH;
+    this.height = NODE_HEIGHT;
     this.inPort = this.addPort(new ServicePortModel("in")) as ServicePortModel;
     this.outPort = this.addPort(new ServicePortModel("out")) as ServicePortModel;
   }

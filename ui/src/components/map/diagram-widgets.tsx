@@ -1,6 +1,6 @@
 import { PortWidget, type DiagramEngine } from "@projectstorm/react-diagrams-core";
 import { KindIcon } from "@/components/ops/shared";
-import { formatRate } from "@/lib/format";
+import { formatBytesRate } from "@/lib/format";
 import { edgeLabel, linkGeometry, nodeDisplayLabel } from "@/lib/graph-style";
 import { cn } from "@/lib/utils";
 import {
@@ -40,7 +40,7 @@ export function ServiceNodeWidget({
         <strong>{label}</strong>
         <small>{nodeSubtitle(g)}</small>
       </div>
-      <span className="sg-node-rate numeric">{formatRate(g.flows_per_s)}/s</span>
+      <span className="sg-node-rate numeric">{formatBytesRate(g.bytes_per_s)}</span>
       <i className="sg-node-health" aria-label={g.health} />
       <PortWidget engine={engine} port={node.outPort} className="sg-port sg-port-out" />
     </div>
