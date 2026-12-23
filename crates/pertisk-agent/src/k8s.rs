@@ -270,7 +270,14 @@ pub async fn wait_node_cidr6(client: &Client, node_name: &str) -> Result<String>
     }
 }
 
-pub fn spawn_watches(client: Client, node_name: String, state: SharedState) {
+/// `service_dirty` is marked, beside the service and policy syncs, whenever a
+/// Service changes.
+pub fn spawn_watches(
+    client: Client,
+    node_name: String,
+    state: SharedState,
+    service_dirty: Vec<mpsc::Sender<()>>,
+) {
     let node_client = client.clone();
     let node_name_watch = node_name.clone();
     let node_state = state.clone();
@@ -324,16 +331,14 @@ pub fn spawn_watches(client: Client, node_name: String, state: SharedState) {
     ] {
         spawn_change_watch(client.clone(), path, vec![policy.clone()]);
     }
-    for path in [
-        "/api/v1/services",
-        "/apis/discovery.k8s.io/v1/endpointslices",
-    ] {
-        spawn_change_watch(
-            client.clone(),
-            path.to_string(),
-            vec![services.clone(), policy.clone()],
-        );
-    }
+    let mut on_service = vec![services.clone(), policy.clone()];
+    on_service.extend(service_dirty);
+    spawn_change_watch(client.clone(), "/api/v1/services".to_string(), on_service);
+    spawn_change_watch(
+        client.clone(),
+        "/apis/discovery.k8s.io/v1/endpointslices".to_string(),
+        vec![services, policy],
+    );
 }
 
 /// Policy and service syncs LIST every pod, namespace, policy, service and
@@ -375,7 +380,7 @@ fn mark(dirty: &[mpsc::Sender<()>]) {
 /// List for a resourceVersion, then watch; the relist and every event mark
 /// `dirty`. Kinds the apiserver does not serve (CRD not installed) are retried
 /// slowly.
-fn spawn_change_watch(client: Client, path: String, dirty: Vec<mpsc::Sender<()>>) {
+pub fn spawn_change_watch(client: Client, path: String, dirty: Vec<mpsc::Sender<()>>) {
     tokio::spawn(async move {
         loop {
             let wait = match change_watch(&client, &path, &dirty).await {

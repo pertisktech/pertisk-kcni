@@ -1,10 +1,11 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use regex::Regex;
 use serde_json::{json, Value};
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::k8s::Client;
@@ -15,23 +16,53 @@ use crate::server::SharedState;
 const LEASE_NS: &str = "kube-system";
 const LEASE_SECS: i32 = 10;
 
-pub fn spawn(client: Client, state: SharedState) {
+const RENEW_EVERY: Duration = Duration::from_secs(2);
+/// Targets come from Service/policy watches (`dirty`); this catches node
+/// label and interface changes, which are not watched.
+const RECOMPUTE_EVERY: Duration = Duration::from_secs(60);
+
+/// Lease renewal runs every 2s; the targets (which LIST every Service and
+/// policy) are only recomputed when `dirty` fires or every 60s.
+pub fn spawn(client: Client, state: SharedState, mut dirty: mpsc::Receiver<()>) {
     tokio::spawn(async move {
+        let mut loop_state = LoopState::default();
         // While disabled, one successful pass drops this node's VIPs and leases;
-        // after that there is nothing to renew, so skip the per-2s LISTs of
-        // every Service, policy and Lease on every node.
+        // after that there is nothing to renew.
         let mut released_while_disabled = false;
+        let mut last_enabled = None;
+        let mut recompute_at = Instant::now();
         loop {
             let enabled = state.lock().await.cfg.l2_announcements;
+            let mut recompute = Instant::now() >= recompute_at || last_enabled != Some(enabled);
+            while dirty.try_recv().is_ok() {
+                recompute = true;
+            }
+            last_enabled = Some(enabled);
             if enabled || !released_while_disabled {
-                match reconcile(&client, &state).await {
-                    Ok(()) => released_while_disabled = !enabled,
-                    Err(err) => warn!(error = %err, "L2 announcement reconcile failed"),
+                match reconcile(&client, &state, &mut loop_state, enabled, recompute).await {
+                    Ok(()) => {
+                        released_while_disabled = !enabled;
+                        if recompute {
+                            recompute_at = Instant::now() + RECOMPUTE_EVERY;
+                        }
+                    }
+                    Err(err) => {
+                        warn!(error = %err, "L2 announcement reconcile failed");
+                        recompute_at = Instant::now();
+                    }
                 }
             }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(RENEW_EVERY).await;
         }
     });
+}
+
+#[derive(Default)]
+struct LoopState {
+    targets: Vec<Target>,
+    /// Last Lease object written per held lease; renewing PUTs it with the
+    /// cached resourceVersion (a conflict means another node took it).
+    leases: HashMap<String, Value>,
 }
 
 pub async fn shutdown(client: &Client, node_name: &str) -> Result<()> {
@@ -69,47 +100,57 @@ pub async fn shutdown(client: &Client, node_name: &str) -> Result<()> {
     Ok(())
 }
 
-async fn reconcile(client: &Client, state: &SharedState) -> Result<()> {
-    let (enabled, local, state_dir) = {
+async fn reconcile(
+    client: &Client,
+    state: &SharedState,
+    loop_state: &mut LoopState,
+    enabled: bool,
+    recompute: bool,
+) -> Result<()> {
+    let (local, state_dir) = {
         let guard = state.lock().await;
-        (
-            guard.cfg.l2_announcements,
-            guard.cfg.node_name.clone(),
-            guard.cfg.state_dir.clone(),
-        )
+        (guard.cfg.node_name.clone(), guard.cfg.state_dir.clone())
     };
-    let policies = client
-        .get_optional(&pertisk_api::l2_announcement_policies_path())
-        .await?
-        .unwrap_or(json!({"items": []}));
-    let services = client.get("/api/v1/services").await?;
-    let node = client.get_node(&local).await?;
-    let node_labels = object_labels(&node);
-    let targets = if enabled {
-        announce_targets(&policies, &services, &node_labels)
-    } else {
-        Vec::new()
-    };
-    let mut held = BTreeSet::new();
-    let mut wanted_leases = HashSet::new();
-    for target in &targets {
-        let lease = pertisk_api::l2_lease_name(&target.namespace, &target.service, target.family);
-        wanted_leases.insert(lease.clone());
-        if try_hold(client, &lease, &local).await? {
-            announce(target)?;
-            held.insert((target.iface.clone(), target.ip));
+    if recompute {
+        loop_state.targets = if enabled {
+            let policies = client
+                .get_optional(&pertisk_api::l2_announcement_policies_path())
+                .await?
+                .unwrap_or(json!({"items": []}));
+            let services = client.get("/api/v1/services").await?;
+            let node = client.get_node(&local).await?;
+            announce_targets(&policies, &services, &object_labels(&node))
         } else {
-            let _ = net::del_vip(&target.iface, target.ip);
-        }
+            Vec::new()
+        };
     }
     let previous = load_announced(&state_dir);
-    for (iface, ip) in previous.union(&held) {
-        if !held.contains(&(iface.clone(), *ip)) {
-            let _ = net::del_vip(iface, *ip);
+    let mut held = BTreeSet::new();
+    let mut wanted_leases = HashSet::new();
+    for target in &loop_state.targets {
+        let lease = pertisk_api::l2_lease_name(&target.namespace, &target.service, target.family);
+        wanted_leases.insert(lease.clone());
+        if try_hold(client, &lease, &local, &mut loop_state.leases).await? {
+            let key = (target.iface.clone(), target.ip);
+            if !previous.contains(&key) {
+                announce(target)?;
+            } else if recompute {
+                net::add_vip(&target.iface, target.ip)?;
+            }
+            held.insert(key);
         }
     }
-    save_announced(&state_dir, &held)?;
-    release_stale_leases(client, &wanted_leases, &local).await?;
+    loop_state.leases.retain(|name, _| wanted_leases.contains(name));
+    for (iface, ip) in previous.difference(&held) {
+        let _ = net::del_vip(iface, *ip);
+        info!(iface = %iface, ip = %ip, "withdrew L2 VIP");
+    }
+    if held != previous {
+        save_announced(&state_dir, &held)?;
+    }
+    if recompute {
+        release_stale_leases(client, &wanted_leases, &local).await?;
+    }
     Ok(())
 }
 
@@ -233,10 +274,39 @@ fn matching_ifaces(policy: &Value) -> Vec<String> {
     out
 }
 
-async fn try_hold(client: &Client, name: &str, node: &str) -> Result<bool> {
+async fn try_hold(
+    client: &Client,
+    name: &str,
+    node: &str,
+    cache: &mut HashMap<String, Value>,
+) -> Result<bool> {
     let path = format!("/apis/coordination.k8s.io/v1/namespaces/{LEASE_NS}/leases/{name}");
     let now = micro_now();
-    match client.get_optional(&path).await? {
+    if let Some(mut lease) = cache.remove(name) {
+        lease["spec"]["renewTime"] = json!(now);
+        if let Ok(updated) = client.put_json(&path, &lease).await {
+            cache.insert(name.to_string(), updated);
+            return Ok(true);
+        }
+    }
+    let held = try_take(client, &path, name, node, &now).await?;
+    if let Some(lease) = held {
+        cache.insert(name.to_string(), lease);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// GET the lease and create, renew or take it over; returns the written
+/// object when this node holds it.
+async fn try_take(
+    client: &Client,
+    path: &str,
+    name: &str,
+    node: &str,
+    now: &str,
+) -> Result<Option<Value>> {
+    match client.get_optional(path).await? {
         None => {
             let body = json!({
                 "apiVersion": "coordination.k8s.io/v1",
@@ -256,8 +326,8 @@ async fn try_hold(client: &Client, name: &str, node: &str) -> Result<bool> {
                 )
                 .await
             {
-                Ok(_) => Ok(true),
-                Err(_) => Ok(false),
+                Ok(created) => Ok(Some(created)),
+                Err(_) => Ok(None),
             }
         }
         Some(current) => {
@@ -288,12 +358,12 @@ async fn try_hold(client: &Client, name: &str, node: &str) -> Result<bool> {
                     },
                     "spec": spec
                 });
-                match client.put_json(&path, &body).await {
-                    Ok(_) => Ok(true),
-                    Err(_) => Ok(false),
+                match client.put_json(path, &body).await {
+                    Ok(updated) => Ok(Some(updated)),
+                    Err(_) => Ok(None),
                 }
             } else {
-                Ok(false)
+                Ok(None)
             }
         }
     }

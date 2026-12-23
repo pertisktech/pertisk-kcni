@@ -150,10 +150,27 @@ pub async fn serve(cfg: Config) -> Result<()> {
         cleanup_missing_pods(&state, &pods).await?;
         crate::services::sync_services(&client, &state).await?;
         crate::policy::sync_policy(&client, &state).await?;
-        k8s::spawn_watches(client.clone(), cfg.node_name.clone(), Arc::clone(&state));
+        let (lb_dirty, lb_rx) = tokio::sync::mpsc::channel(1);
+        let (l2_dirty, l2_rx) = tokio::sync::mpsc::channel(1);
+        k8s::spawn_watches(
+            client.clone(),
+            cfg.node_name.clone(),
+            Arc::clone(&state),
+            vec![lb_dirty.clone(), l2_dirty.clone()],
+        );
+        k8s::spawn_change_watch(
+            client.clone(),
+            pertisk_api::load_balancer_pools_path(),
+            vec![lb_dirty],
+        );
+        k8s::spawn_change_watch(
+            client.clone(),
+            pertisk_api::l2_announcement_policies_path(),
+            vec![l2_dirty],
+        );
         crate::crd::spawn(client.clone(), Arc::clone(&state));
-        crate::lb::spawn(client.clone(), Arc::clone(&state));
-        crate::l2::spawn(client, Arc::clone(&state));
+        crate::lb::spawn(client.clone(), Arc::clone(&state), lb_rx);
+        crate::l2::spawn(client, Arc::clone(&state), l2_rx);
     }
 
     let listener = UnixListener::bind(&cfg.socket_path)

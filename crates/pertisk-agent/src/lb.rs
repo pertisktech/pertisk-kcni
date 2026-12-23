@@ -4,19 +4,31 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{json, Value};
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::k8s::Client;
 use crate::selector::{object_labels, selector_matches};
 use crate::server::SharedState;
 
-pub fn spawn(client: Client, state: SharedState) {
+/// Runs when a Service or pool changes (`dirty`), and every 60s to catch an
+/// IPAM leader change, which is not watched.
+pub fn spawn(client: Client, state: SharedState, mut dirty: mpsc::Receiver<()>) {
     tokio::spawn(async move {
         loop {
-            if let Err(err) = reconcile(&client, &state).await {
-                warn!(error = %err, "LoadBalancer IPAM reconcile failed");
+            let wait = match reconcile(&client, &state).await {
+                Ok(()) => Duration::from_secs(60),
+                Err(err) => {
+                    warn!(error = %err, "LoadBalancer IPAM reconcile failed");
+                    Duration::from_secs(2)
+                }
+            };
+            tokio::select! {
+                _ = dirty.recv() => {}
+                _ = tokio::time::sleep(wait) => {}
             }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            while dirty.try_recv().is_ok() {}
         }
     });
 }
