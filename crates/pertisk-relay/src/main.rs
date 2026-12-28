@@ -38,9 +38,19 @@ struct Args {
         default_value = "/usr/share/pertisk-kcni/ui"
     )]
     ui_dir: PathBuf,
-    /// `token` validates Kubernetes bearer tokens; `none` trusts every caller.
-    #[arg(long, env = "PERTISK_RELAY_AUTH", default_value = "token", value_parser = ["token", "none"])]
+    /// `password` checks username/password from the chart Secret; `none` trusts
+    /// every caller. `token` is accepted as an alias for `password`.
+    #[arg(
+        long,
+        env = "PERTISK_RELAY_AUTH",
+        default_value = "password",
+        value_parser = ["password", "token", "none"]
+    )]
     auth: String,
+    #[arg(long, env = "PERTISK_RELAY_USERNAME", default_value = "")]
+    username: String,
+    #[arg(long, env = "PERTISK_RELAY_PASSWORD", default_value = "")]
+    password: String,
     #[arg(
         long,
         env = "PERTISK_RELAY_AGENT_NAMESPACE",
@@ -78,6 +88,12 @@ async fn main() -> Result<()> {
         )
         .init();
     let args = Args::parse();
+    let password_auth = args.auth != "none";
+    if password_auth && (args.username.is_empty() || args.password.is_empty()) {
+        anyhow::bail!(
+            "PERTISK_RELAY_USERNAME and PERTISK_RELAY_PASSWORD are required when auth is password"
+        );
+    }
     let kube = kube::Kube::in_cluster()?;
     let shared: inventory::SharedInventory = Arc::new(RwLock::new(Arc::default()));
     let store = store::Store::new(args.window_s.max(60) * 1000, args.max_flows);
@@ -106,10 +122,10 @@ async fn main() -> Result<()> {
         inventory: Arc::clone(&shared),
         agents,
         auth: auth::Auth::new(
-            args.auth == "token",
+            password_auth,
             args.secure_cookie,
-            Some(kube.clone()),
-            shared,
+            args.username.clone(),
+            args.password.clone(),
         ),
         kube: Some(kube),
         namespace: args.agent_namespace.clone(),

@@ -71,7 +71,14 @@ helm-lint:
 		--namespace kube-system \
 		--set k8sServiceHost=pertisk-kcni-control-plane \
 		--set flows.enabled=true --set relay.enabled=true \
-		--set relay.ingress.enabled=true --set relay.ingress.host=kcni.example.com >/dev/null
+		--set relay.ingress.enabled=true --set relay.ingress.host=kcni.example.com \
+		--set relay.password=lab-password | grep -q 'name: pertisk-relay-auth'
+	helm template pertisk-kcni deploy/helm/pertisk-kcni \
+		--namespace kube-system \
+		--set k8sServiceHost=pertisk-kcni-control-plane \
+		--set flows.enabled=true --set relay.enabled=true \
+		--set relay.password=lab-password \
+		--show-only templates/helm-values.yaml | grep -q "password: '\*\*\*\*\*\*\*\*'"
 	helm template pertisk-kcni deploy/helm/pertisk-kcni \
 		--namespace kube-system \
 		--set kubeProxyReplacement=true \

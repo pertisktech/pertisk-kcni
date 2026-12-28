@@ -182,10 +182,10 @@ export const api = {
   config: (signal?: AbortSignal) =>
     request<ConfigResponse>("/api/v1/config", { ...(signal && { signal }) }),
   session: () => request<SessionResponse>("/api/v1/session", { redirectOn401: false }),
-  login: (token: string) =>
+  login: (username: string, password: string) =>
     request<LoginResponse>("/api/v1/login", {
       method: "POST",
-      body: { token },
+      body: { username, password },
       redirectOn401: false,
     }),
   logout: () => request<void>("/api/v1/logout", { method: "POST", redirectOn401: false }),

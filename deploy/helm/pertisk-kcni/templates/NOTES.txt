@@ -15,6 +15,12 @@ Inspect node state:
 Helm does not upgrade files in crds/. Apply deploy/crds before a chart upgrade when CRD schemas change.
 ConfigMap fallback still works with helm install --skip-crds --set crds.createCluster=false.
 
+{{- if and .Values.relay.enabled (ne .Values.relay.auth "none") }}
+UI login (username and password from the auth Secret):
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "pertisk-kcni.relayAuthSecret" . }} -o jsonpath='{.data.username}' | base64 -d; echo
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "pertisk-kcni.relayAuthSecret" . }} -o jsonpath='{.data.password}' | base64 -d; echo
+{{- end }}
+
 {{- if .Values.prometheus.enabled }}
 Metrics:
   kubectl -n {{ .Release.Namespace }} get svc {{ include "pertisk-kcni.fullname" . }}

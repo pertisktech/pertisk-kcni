@@ -121,6 +121,12 @@ helm upgrade --install pertisk-kcni deploy/helm/pertisk-kcni \
 | `prometheus.serviceMonitor.enabled` | `false` | Requires the Prometheus Operator CRDs |
 | `prometheus.serviceMonitor.interval` | `15s` | |
 | `prometheus.serviceMonitor.additionalLabels` | `{}` | |
+| `flows.enabled` | `false` | Per-node flow capture for the relay and UI |
+| `relay.enabled` | `false` | Flow relay and admin UI; requires `flows.enabled` |
+| `relay.auth` | `password` | `password` uses the auth Secret; `none` disables login |
+| `relay.username` | `admin` | UI username written into the chart Secret |
+| `relay.password` | `""` | Empty generates a password and keeps it on upgrade |
+| `relay.existingSecret` | `""` | Use this Secret instead (`username` and `password` keys) |
 
 `crds.install`, `cni.install`, `operator.*`, and `cleanupOnDelete` are reserved. No template reads them in this release. CRDs come from the chart `crds/` directory; skip them with `helm install --skip-crds`.
 

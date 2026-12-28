@@ -23,6 +23,17 @@ pertisk-kcni
 pertisk-relay
 {{- end -}}
 
+{{/* Secret that holds the UI username and password. */}}
+{{- define "pertisk-kcni.relayAuthSecret" -}}
+{{- default (printf "%s-auth" (include "pertisk-kcni.relayName" .)) .Values.relay.existingSecret -}}
+{{- end -}}
+
+{{- define "pertisk-kcni.relayPasswordAuth" -}}
+{{- if or (eq .Values.relay.auth "password") (eq .Values.relay.auth "token") -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "pertisk-kcni.relaySelector" -}}
 app.kubernetes.io/name: {{ include "pertisk-kcni.relayName" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}

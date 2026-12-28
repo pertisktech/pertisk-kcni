@@ -13,4 +13,8 @@ data:
   chartVersion: {{ .Chart.Version | quote }}
   appVersion: {{ .Chart.AppVersion | quote }}
   values.yaml: |
-    {{- toYaml .Values | nindent 4 }}
+    {{- $shown := deepCopy .Values }}
+    {{- if and $shown.relay $shown.relay.password }}
+    {{- $_ := set $shown.relay "password" "********" }}
+    {{- end }}
+    {{- toYaml $shown | nindent 4 }}

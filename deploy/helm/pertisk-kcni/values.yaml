@@ -96,9 +96,16 @@ flows:
 relay:
   enabled: false
   replicas: 1
-  # token: users sign in with a Kubernetes bearer token and see namespaces where
-  # they can list pods. none: anyone who reaches the Service sees everything.
-  auth: token
+  # password: users sign in with the username and password in the auth Secret.
+  # none: anyone who reaches the Service sees everything. token is accepted as
+  # an alias for password.
+  auth: password
+  # Chart-managed Secret name is pertisk-relay-auth. Set existingSecret to use
+  # a Secret you create yourself with keys username and password.
+  existingSecret: ""
+  username: admin
+  # Empty generates a random password on install and keeps it on upgrade.
+  password: ""
   windowSeconds: 900
   maxFlows: 50000
   # Set when the UI is served over HTTPS (for example through the Ingress).

@@ -65,8 +65,8 @@ export function useSession() {
   return useContext(SessionContext);
 }
 
-/** True when the relay requires a token and this browser has no session. */
+/** True when the relay requires a password and this browser has no session. */
 // eslint-disable-next-line react-refresh/only-export-components -- pure helper
 export function needsLogin(session: SessionResponse | undefined): boolean {
-  return Boolean(session && session.auth_mode === "token" && !session.authenticated);
+  return Boolean(session && session.auth_mode !== "none" && !session.authenticated);
 }

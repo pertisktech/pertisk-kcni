@@ -242,7 +242,7 @@ export interface WorkloadResponse {
   outbound: WorkloadPeer[];
 }
 
-export type AuthMode = "none" | "token";
+export type AuthMode = "none" | "password";
 
 export interface ClusterResponse {
   kcni_cluster?: unknown;

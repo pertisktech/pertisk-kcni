@@ -65,21 +65,4 @@ impl Kube {
             .await?
             .ok_or_else(|| anyhow::anyhow!("GET {path} failed: 404"))
     }
-
-    pub async fn post(&self, path: &str, body: &Value) -> Result<Value> {
-        let resp = self
-            .http
-            .post(format!("{}{path}", self.base))
-            .bearer_auth(Self::token()?)
-            .json(body)
-            .send()
-            .await
-            .with_context(|| format!("POST {path}"))?;
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        if !status.is_success() {
-            anyhow::bail!("POST {path} failed: {status} {text}");
-        }
-        Ok(serde_json::from_str(&text)?)
-    }
 }

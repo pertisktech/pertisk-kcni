@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, Check, Eye, EyeOff, KeyRound, Terminal } from "lucide-react";
+import { ArrowRight, Check, Eye, EyeOff, KeyRound } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ops/shared";
@@ -18,7 +18,8 @@ const highlights = [
 export function LoginPage({ next, onDone }: { next?: string; onDone: (to: string) => void }) {
   usePageTitle("Sign in");
   const { session, refresh } = useSession();
-  const [token, setToken] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,21 +32,21 @@ export function LoginPage({ next, onDone }: { next?: string; onDone: (to: string
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const value = token.trim();
-    if (!value) {
-      setError("Paste a Kubernetes bearer token.");
+    const user = username.trim();
+    if (!user || !password) {
+      setError("Enter the username and password.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await api.login(value);
-      setToken("");
+      await api.login(user, password);
+      setPassword("");
       await refresh();
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 401
-          ? `The relay rejected this token: ${err.message}`
+          ? `The relay rejected this login: ${err.message}`
           : errorMessage(err),
       );
     } finally {
@@ -67,8 +68,8 @@ export function LoginPage({ next, onDone }: { next?: string; onDone: (to: string
             <span className="eyebrow">{site.name} · Cluster access</span>
             <h1>Sign in to the network console.</h1>
             <p>
-              The relay authenticates you with a Kubernetes bearer token and checks access with the
-              API server. The token is exchanged for an HttpOnly session cookie.
+              Sign in with the username and password stored in the chart Secret. The relay exchanges
+              them for an HttpOnly session cookie.
             </p>
             <ul className="auth-highlights">
               {highlights.map((h) => (
@@ -80,34 +81,39 @@ export function LoginPage({ next, onDone }: { next?: string; onDone: (to: string
             </ul>
           </div>
           <div className="auth-form-wrap">
-            <div className="demo-auth-note">
-              <Terminal size={16} />
-              <span>
-                Create a token with{" "}
-                <code className="font-mono">
-                  kubectl create token &lt;serviceaccount&gt; -n &lt;ns&gt;
-                </code>
-              </span>
-            </div>
             <form onSubmit={submit} className="auth-form">
               <label>
-                <span className="auth-label">Bearer token</span>
+                <span className="auth-label">Username</span>
+                <input
+                  id="username"
+                  name="username"
+                  type="text"
+                  autoComplete="username"
+                  spellCheck={false}
+                  placeholder="admin"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  aria-invalid={Boolean(error)}
+                />
+              </label>
+              <label>
+                <span className="auth-label">Password</span>
                 <div className="password-field">
                   <input
-                    name="token"
+                    id="password"
+                    name="password"
                     type={show ? "text" : "password"}
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="eyJhbGciOiJSUzI1NiIs…"
-                    value={token}
-                    onChange={(e) => setToken(e.target.value)}
+                    autoComplete="current-password"
+                    placeholder="Password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
                     aria-invalid={Boolean(error)}
                   />
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
-                    aria-label={show ? "Hide token" : "Show token"}
+                    aria-label={show ? "Hide password" : "Show password"}
                     onClick={() => setShow(!show)}
                   >
                     {show ? <EyeOff /> : <Eye />}

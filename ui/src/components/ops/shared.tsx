@@ -187,7 +187,8 @@ export function OpsShell({ children }: { children: ReactNode }) {
   }, [path]);
 
   const matches = nav.filter((n) => n.label.toLowerCase().includes(query.trim().toLowerCase()));
-  const user = session?.auth_mode === "token" && session.authenticated ? session.user : undefined;
+  const user =
+    session && session.auth_mode !== "none" && session.authenticated ? session.user : undefined;
   const initials = (user ?? "?")
     .replace(/^system:serviceaccount:/, "")
     .split(/[^a-zA-Z0-9]+/)

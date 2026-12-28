@@ -12,21 +12,22 @@ function json(body: unknown, status = 200) {
 }
 
 beforeEach(() => {
-  session = { auth_mode: "token", authenticated: false };
+  session = { auth_mode: "password", authenticated: false };
   fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/v1/session") return json(session);
     if (url === "/api/v1/login") {
-      const { token } = JSON.parse(String(init?.body)) as { token: string };
-      if (token !== "good-token") return json({ error: "token rejected" }, 401);
-      session = {
-        auth_mode: "token",
-        authenticated: true,
-        user: "system:serviceaccount:ops:viewer",
+      const { username, password } = JSON.parse(String(init?.body)) as {
+        username: string;
+        password: string;
       };
+      if (username !== "admin" || password !== "good-password") {
+        return json({ error: "invalid username or password" }, 401);
+      }
+      session = { auth_mode: "password", authenticated: true, user: "admin" };
       return json({ user: session.user });
     }
-    if (session.auth_mode === "token" && !session.authenticated) {
+    if (session.auth_mode === "password" && !session.authenticated) {
       return json({ error: "unauthorized" }, 401);
     }
     if (url.startsWith("/api/v1/overview")) {
@@ -55,18 +56,21 @@ function renderAt(path: string) {
   return router;
 }
 
-describe("Token sign-in", () => {
-  it("redirects to /login and signs in with a bearer token", async () => {
+describe("Password sign-in", () => {
+  it("redirects to /login and signs in with a username and password", async () => {
     const router = renderAt("/nodes");
-    expect(await screen.findByLabelText("Bearer token", { exact: false })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Username")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/login");
-    expect(screen.getByText(/kubectl create token/)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Password")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByPlaceholderText(/eyJ/), { target: { value: "bad" } });
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "admin" } });
+    fireEvent.change(screen.getByPlaceholderText("Password"), { target: { value: "bad" } });
     fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("token rejected");
+    expect(await screen.findByRole("alert")).toHaveTextContent("invalid username or password");
 
-    fireEvent.change(screen.getByPlaceholderText(/eyJ/), { target: { value: "good-token" } });
+    fireEvent.change(screen.getByPlaceholderText("Password"), {
+      target: { value: "good-password" },
+    });
     fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/nodes"));
   });

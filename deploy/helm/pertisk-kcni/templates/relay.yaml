@@ -2,6 +2,12 @@
 {{- if not .Values.flows.enabled }}
 {{- fail "relay.enabled requires flows.enabled" }}
 {{- end }}
+{{- if and (ne .Values.relay.auth "none") (ne .Values.relay.auth "password") (ne .Values.relay.auth "token") }}
+{{- fail "relay.auth must be password or none" }}
+{{- end }}
+{{- if and (include "pertisk-kcni.relayPasswordAuth" .) (not .Values.relay.existingSecret) (not .Values.relay.username) }}
+{{- fail "relay.username is required when relay.auth is password" }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -32,12 +38,6 @@ rules:
   - apiGroups: ["kcni.pertisk.tech"]
     resources: ["kcniclusters", "kcninetworkpolicies", "kcniclusterwidenetworkpolicies", "kcniloadbalancerpools"]
     verbs: ["get", "list"]
-  - apiGroups: ["authentication.k8s.io"]
-    resources: ["tokenreviews"]
-    verbs: ["create"]
-  - apiGroups: ["authorization.k8s.io"]
-    resources: ["subjectaccessreviews"]
-    verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -82,6 +82,30 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "pertisk-kcni.relayName" . }}
     namespace: {{ .Release.Namespace }}
+{{- if and (include "pertisk-kcni.relayPasswordAuth" .) (not .Values.relay.existingSecret) }}
+{{- $secretName := include "pertisk-kcni.relayAuthSecret" . }}
+{{- $password := .Values.relay.password }}
+{{- if not $password }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $secretName }}
+{{- if and $existing $existing.data (index $existing.data "password") }}
+{{- $password = index $existing.data "password" | b64dec }}
+{{- else }}
+{{- $password = randAlphaNum 24 }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pertisk-kcni.relayLabels" . | nindent 4 }}
+type: Opaque
+stringData:
+  username: {{ .Values.relay.username | quote }}
+  password: {{ $password | quote }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -99,6 +123,10 @@ spec:
     metadata:
       labels:
         {{- include "pertisk-kcni.relayLabels" . | nindent 8 }}
+      {{- if include "pertisk-kcni.relayPasswordAuth" . }}
+      annotations:
+        checksum/relay-auth: {{ printf "%s:%s:%s" (include "pertisk-kcni.relayAuthSecret" .) .Values.relay.username .Values.relay.password | sha256sum }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "pertisk-kcni.relayName" . }}
       {{- with .Values.imagePullSecrets }}
@@ -130,7 +158,19 @@ spec:
             - name: PERTISK_RELAY_ADDR
               value: "[::]:8080"
             - name: PERTISK_RELAY_AUTH
-              value: {{ .Values.relay.auth | quote }}
+              value: {{ ternary "none" "password" (eq .Values.relay.auth "none") | quote }}
+            {{- if include "pertisk-kcni.relayPasswordAuth" . }}
+            - name: PERTISK_RELAY_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pertisk-kcni.relayAuthSecret" . }}
+                  key: username
+            - name: PERTISK_RELAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pertisk-kcni.relayAuthSecret" . }}
+                  key: password
+            {{- end }}
             - name: PERTISK_RELAY_AGENT_NAMESPACE
               value: {{ .Release.Namespace | quote }}
             - name: PERTISK_RELAY_AGENT_SELECTOR

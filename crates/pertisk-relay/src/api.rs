@@ -159,7 +159,7 @@ impl WindowQuery {
 
 fn auth_mode(app: &App) -> &'static str {
     if app.auth.enabled {
-        "token"
+        "password"
     } else {
         "none"
     }
@@ -176,23 +176,24 @@ async fn session(State(app): Shared, headers: HeaderMap) -> Json<Value> {
 
 #[derive(Deserialize)]
 struct LoginBody {
-    token: String,
+    username: String,
+    password: String,
 }
 
 async fn login(State(app): Shared, Json(body): Json<LoginBody>) -> Result<Response, ApiError> {
     if !app.auth.enabled {
         return Ok(Json(json!({"user": "anonymous"})).into_response());
     }
-    let token = body.token.trim();
-    if token.is_empty() {
+    let username = body.username.trim();
+    if username.is_empty() || body.password.is_empty() {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "token is required".into(),
+            "username and password are required".into(),
         ));
     }
     let (id, access) = app
         .auth
-        .login(token)
+        .login(username, &body.password)
         .await
         .map_err(|err| ApiError(StatusCode::UNAUTHORIZED, format!("{err:#}")))?;
     let secure = if app.auth.secure_cookie {
