@@ -78,7 +78,7 @@ helm repo update
 
 helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
   --namespace kube-system \
-  --version 0.1.7 \
+  --version 0.1.8 \
   --set k8sServiceHost=<api-host> \
   --set k8sServicePort=6443
 ```

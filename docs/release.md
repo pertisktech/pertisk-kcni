@@ -61,7 +61,7 @@ make package-helm
 make release-helm
 ```
 
-`VERSION` defaults to `deploy/helm/pertisk-kcni/Chart.yaml` `version`. `make package-helm` (also `make helm-package`) lints, templates, and writes `dist/pertisk-kcni-<version>.tgz`. `make release-helm` (also `make helm-publish`) uploads that package. Packaging fails when `VERSION` does not match `Chart.yaml`, or when the version looks like a Kubernetes release such as `1.38.0`. Unauthenticated `POST /api/charts` must fail.
+`VERSION` defaults to the current git tag. `make package-helm` (also `make helm-package`) stamps that version into the packaged `Chart.yaml`, then writes `dist/pertisk-kcni-<version>.tgz`. `make release-helm` (also `make helm-publish`) uploads that package. Packaging fails when the version looks like a Kubernetes release such as `1.38.0`. Unauthenticated `POST /api/charts` must fail.
 
 Confirm:
 
@@ -77,7 +77,7 @@ helm repo update
 
 helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
   --namespace kube-system \
-  --version 0.1.7 \
+  --version 0.1.8 \
   --set k8sServiceHost=<api-host> \
   --set k8sServicePort=6443 \
   --set imagePullSecrets[0].name=pertisk-registry
@@ -95,7 +95,7 @@ Pertisk CI (`.pertisk-ci.yaml`) follows the same split as `pertisk-kos-scaler`: 
 
 The Release workflow (`.github/workflows/release.yml`) runs on a pushed tag such as `0.2.0` or `v0.2.0`, or from **Run workflow** with a `version` input. Jobs run in order:
 
-1. **Test:** resolve the version, require it to match `Chart.yaml`, run userspace tests, and `make helm-lint`.
+1. **Test:** take the version from the git tag, run userspace tests, and `make helm-lint`.
 2. **Docker:** log in to the registry, build `linux/amd64` and `linux/arm64`, and push the `<version>` and `latest` manifest lists. It runs `pertisk-agent --version` on each architecture and records the manifest-list digest.
 3. **Helm:** package the chart, upload it when `HELM_CHART_TOKEN` or `HELM_USER`/`HELM_PASSWORD` is set, and create the GitHub Release. Assets are `pertisk-kcni-<version>.tgz` and its `.sha256`. Notes list the image, digest, chart repo, and install command, followed by generated commit notes.
 
@@ -104,7 +104,6 @@ A rerun for an existing release replaces its notes and assets. A failed test, pu
 Cut a release:
 
 ```bash
-# bump deploy/helm/pertisk-kcni/Chart.yaml version and appVersion first
 make create-tag TAG=0.2.0
 gh run watch "$(gh run list --workflow Release --limit 1 --json databaseId -q '.[0].databaseId')"
 gh release view 0.2.0

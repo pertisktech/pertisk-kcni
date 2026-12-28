@@ -1,6 +1,8 @@
 CHART ?= deploy/helm/pertisk-kcni
 CHART_VERSION := $(shell awk '/^version:/{print $$2; exit}' $(CHART)/Chart.yaml)
-VERSION ?= $(CHART_VERSION)
+GIT_VERSION := $(shell git describe --tags --exact-match 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null)
+GIT_VERSION := $(patsubst v%,%,$(GIT_VERSION))
+VERSION ?= $(if $(GIT_VERSION),$(GIT_VERSION),$(CHART_VERSION))
 IMAGE ?= registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni
 DOCKER_BUILDER ?= pertisk-kcni-builder
 PLATFORM ?=

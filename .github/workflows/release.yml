@@ -13,7 +13,7 @@ on:
       version:
         description: Release version without a leading v
         required: true
-        default: "0.1.7"
+        default: "0.1.8"
 
 permissions:
   contents: write
@@ -46,11 +46,6 @@ jobs:
           fi
           VERSION="${TAG#v}"
           test -n "$VERSION"
-          CHART_VERSION="$(awk '/^version:/{print $2; exit}' deploy/helm/pertisk-kcni/Chart.yaml)"
-          if [ "$VERSION" != "$CHART_VERSION" ]; then
-            echo "tag/version $VERSION does not match Chart.yaml version $CHART_VERSION" >&2
-            exit 1
-          fi
           echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "TAG=${TAG}" >> "$GITHUB_OUTPUT"
 

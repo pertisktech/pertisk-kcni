@@ -23,9 +23,8 @@ jobs:
         run: make helm-lint
       - name: Package Helm chart
         run: |
-          VERSION="$(awk '/^version:/{print $2; exit}' deploy/helm/pertisk-kcni/Chart.yaml)"
-          make package-helm VERSION="$VERSION"
-          test -f "dist/pertisk-kcni-${VERSION}.tgz"
+          make package-helm
+          ls dist/pertisk-kcni-*.tgz
 
   ebpf:
     runs-on: ubuntu-latest

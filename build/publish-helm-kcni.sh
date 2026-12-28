@@ -27,24 +27,28 @@ HELM_CHART_DIR="${HELM_CHART_DIR:-deploy/helm/pertisk-kcni}"
 PACKAGE_ONLY="${PACKAGE_ONLY:-0}"
 RELEASE_DIR="${RELEASE_DIR:-dist}"
 
+# Prefer an explicit VERSION, otherwise the current git tag.
 if [ -z "$VERSION" ]; then
-  echo "VERSION is required (e.g. 0.1.0)" >&2
+  VERSION="$(git -C "$REPO_ROOT" describe --tags --exact-match 2>/dev/null || true)"
+  VERSION="${VERSION#v}"
+fi
+if [ -z "$VERSION" ]; then
+  VERSION="$(git -C "$REPO_ROOT" describe --tags --abbrev=0 2>/dev/null || true)"
+  VERSION="${VERSION#v}"
+fi
+if [ -z "$VERSION" ]; then
+  echo "VERSION is required (pass VERSION= or check out a git tag)" >&2
   exit 1
 fi
 
 if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
-  echo "VERSION must be a chart version such as 0.1.7, got: $VERSION" >&2
+  echo "VERSION must be a chart version such as 0.1.8, got: $VERSION" >&2
   exit 1
 fi
 
-CHART_VERSION="$(awk '/^version:/{print $2; exit}' "$REPO_ROOT/$HELM_CHART_DIR/Chart.yaml")"
-if [ "$VERSION" != "$CHART_VERSION" ]; then
-  echo "VERSION $VERSION does not match Chart.yaml version $CHART_VERSION; bump the chart before packaging" >&2
-  exit 1
-fi
 # Kubernetes minor versions such as 1.38.0 must never become the chart version.
 if printf '%s' "$VERSION" | grep -Eq '^1\.(2[0-9]|3[0-9])\.'; then
-  echo "VERSION $VERSION looks like a Kubernetes version; use the chart version from Chart.yaml" >&2
+  echo "VERSION $VERSION looks like a Kubernetes version; use a chart release tag" >&2
   exit 1
 fi
 
@@ -95,6 +99,24 @@ WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
 cp -a "$REPO_ROOT/$HELM_CHART_DIR" "$WORKDIR/chart"
+
+# Chart.yaml version/appVersion follow the git tag / VERSION.
+python3 - "$WORKDIR/chart/Chart.yaml" "$VERSION" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+version = sys.argv[2]
+lines = []
+for line in path.read_text().splitlines(keepends=True):
+    if line.startswith("version:"):
+        lines.append(f"version: {version}\n")
+    elif line.startswith("appVersion:"):
+        lines.append(f'appVersion: "{version}"\n')
+    else:
+        lines.append(line)
+path.write_text("".join(lines))
+PY
 
 # Empty image.tag follows Chart.appVersion after package.
 python3 - "$WORKDIR/chart/values.yaml" <<'PY'
