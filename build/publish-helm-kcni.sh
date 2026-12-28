@@ -32,6 +32,22 @@ if [ -z "$VERSION" ]; then
   exit 1
 fi
 
+if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+  echo "VERSION must be a chart version such as 0.1.7, got: $VERSION" >&2
+  exit 1
+fi
+
+CHART_VERSION="$(awk '/^version:/{print $2; exit}' "$REPO_ROOT/$HELM_CHART_DIR/Chart.yaml")"
+if [ "$VERSION" != "$CHART_VERSION" ]; then
+  echo "VERSION $VERSION does not match Chart.yaml version $CHART_VERSION; bump the chart before packaging" >&2
+  exit 1
+fi
+# Kubernetes minor versions such as 1.38.0 must never become the chart version.
+if printf '%s' "$VERSION" | grep -Eq '^1\.(2[0-9]|3[0-9])\.'; then
+  echo "VERSION $VERSION looks like a Kubernetes version; use the chart version from Chart.yaml" >&2
+  exit 1
+fi
+
 HELM_CHART_REPO_URL="${HELM_CHART_REPO_URL%/}"
 
 if ! command -v helm >/dev/null 2>&1; then

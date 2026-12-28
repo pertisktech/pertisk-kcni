@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main_disable]
+    branches: [main]
   pull_request:
 
 jobs:
@@ -20,40 +20,12 @@ jobs:
       - run: cargo build --workspace --exclude pertisk-ebpf
       - uses: azure/setup-helm@v4
       - name: Helm lint and template
+        run: make helm-lint
+      - name: Package Helm chart
         run: |
-          helm lint --strict deploy/helm/pertisk-kcni --values deploy/helm/pertisk-kcni/values.kind.yaml
-          helm template pertisk-kcni deploy/helm/pertisk-kcni \
-            --namespace kube-system \
-            --values deploy/helm/pertisk-kcni/values.kind.yaml >/dev/null
-          helm template pertisk-kcni deploy/helm/pertisk-kcni \
-            --namespace kube-system \
-            --values deploy/helm/pertisk-kcni/values.kind.yaml \
-            --skip-crds --set crds.createCluster=false >/dev/null
-          helm template pertisk-kcni deploy/helm/pertisk-kcni \
-            --namespace kube-system \
-            --set kubeProxyReplacement=true \
-            --set k8sServiceHost=pertisk-kcni-control-plane >/dev/null
-          helm template pertisk-kcni deploy/helm/pertisk-kcni \
-            --namespace kube-system \
-            --set kubeProxyReplacement=true \
-            --set k8sServiceHost=pertisk-kcni-control-plane \
-            --set prometheus.enabled=true \
-            --set prometheus.serviceMonitor.enabled=true | grep -q 'kind: ServiceMonitor'
-          helm template pertisk-kcni deploy/helm/pertisk-kcni \
-            --namespace kube-system \
-            --set kubeProxyReplacement=true \
-            --set k8sServiceHost=pertisk-kcni-control-plane \
-            --set imagePullSecrets[0].name=pertisk-registry | grep -q 'name: pertisk-registry'
-          helm template pertisk-kcni deploy/helm/pertisk-kcni \
-            --namespace kube-system \
-            --set kubeProxyReplacement=true \
-            --set k8sServiceHost=pertisk-kcni-control-plane | grep -q 'registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:0.1.0'
-          if helm template pertisk-kcni deploy/helm/pertisk-kcni \
-            --namespace kube-system \
-            --set kubeProxyReplacement=true >/dev/null; then
-            echo "expected kubeProxyReplacement without k8sServiceHost to fail" >&2
-            exit 1
-          fi
+          VERSION="$(awk '/^version:/{print $2; exit}' deploy/helm/pertisk-kcni/Chart.yaml)"
+          make package-helm VERSION="$VERSION"
+          test -f "dist/pertisk-kcni-${VERSION}.tgz"
 
   ebpf:
     runs-on: ubuntu-latest

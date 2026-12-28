@@ -1,19 +1,19 @@
-# Publish the runtime image and Helm chart on a version tag or manual dispatch.
-# Secrets stay in GitHub Actions, not in git.
+# Release on push tag X.Y.Z — test, multi-arch Docker image, Helm chart
+# package, chart-repo upload, and GitHub Release. Modeled on pertisk-kos-scaler.
 
 name: Release
 
 on:
   push:
     tags:
-      - "v*.*.*"
       - "*.*.*"
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       version:
         description: Release version without a leading v
         required: true
-        default: "0.1.0"
+        default: "0.1.7"
 
 permissions:
   contents: write
@@ -25,8 +25,13 @@ env:
   PLATFORMS: linux/amd64,linux/arm64
 
 jobs:
-  publish:
+  test:
+    name: Test
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      VERSION: ${{ steps.version.outputs.VERSION }}
+      TAG: ${{ steps.version.outputs.TAG }}
     steps:
       - uses: actions/checkout@v4
 
@@ -41,8 +46,31 @@ jobs:
           fi
           VERSION="${TAG#v}"
           test -n "$VERSION"
+          CHART_VERSION="$(awk '/^version:/{print $2; exit}' deploy/helm/pertisk-kcni/Chart.yaml)"
+          if [ "$VERSION" != "$CHART_VERSION" ]; then
+            echo "tag/version $VERSION does not match Chart.yaml version $CHART_VERSION" >&2
+            exit 1
+          fi
           echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "TAG=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --exclude pertisk-ebpf
+
+      - uses: azure/setup-helm@v4
+      - name: Helm lint
+        run: make helm-lint
+
+  docker:
+    name: Docker multi-arch image
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      DIGEST: ${{ steps.image.outputs.DIGEST }}
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Login to container registry
         env:
@@ -58,8 +86,6 @@ jobs:
           test -n "$PASSWORD" || { echo "REGISTRY_PASSWORD or HARBOR_PASSWORD secret is empty" >&2; exit 1; }
           echo "$PASSWORD" | docker login "$REGISTRY" -u "$USERNAME" --password-stdin
 
-      # Userspace binaries cross-compile natively; QEMU only runs the arm64
-      # runtime-stage apt-get and the arm64 smoke test.
       - uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
@@ -67,7 +93,7 @@ jobs:
       - name: Build and push image
         id: image
         env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
+          VERSION: ${{ needs.test.outputs.VERSION }}
         run: |
           set -euo pipefail
           VERSION="$VERSION" IMAGE="$IMAGE" PLATFORMS="$PLATFORMS" PUSH_LATEST=1 ./build/push-image.sh | tee push.log
@@ -79,31 +105,58 @@ jobs:
             docker run --rm --platform "$platform" --entrypoint /usr/bin/pertisk-agent "${IMAGE}:${VERSION}" --version
           done
 
+      - name: Summary
+        env:
+          VERSION: ${{ needs.test.outputs.VERSION }}
+        run: |
+          echo "## Docker image" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`${IMAGE}:${VERSION}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`${IMAGE}:latest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  helm:
+    name: Helm chart
+    needs: [test, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
 
-      - name: Package and upload Helm chart
+      - name: Package chart
         env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
+          VERSION: ${{ needs.test.outputs.VERSION }}
+        run: make package-helm VERSION="$VERSION"
+
+      - name: Publish chart
+        env:
+          VERSION: ${{ needs.test.outputs.VERSION }}
           HELM_CHART_REPO_URL: ${{ env.HELM_CHART_REPO_URL }}
           HELM_CHART_TOKEN: ${{ secrets.HELM_CHART_TOKEN }}
           HELM_USER: ${{ secrets.HELM_USER }}
           HELM_PASSWORD: ${{ secrets.HELM_PASSWORD }}
         run: |
           set -euo pipefail
-          chmod +x build/publish-helm-kcni.sh
-          ./build/publish-helm-kcni.sh
-          curl -fsS "${HELM_CHART_REPO_URL}/index.yaml" | grep -q "pertisk-kcni:"
+          if [ -z "${HELM_CHART_TOKEN:-}" ] && { [ -z "${HELM_USER:-}" ] || [ -z "${HELM_PASSWORD:-}" ]; }; then
+            echo "Helm chart credentials unset; packaged chart only."
+            exit 0
+          fi
+          make release-helm VERSION="$VERSION"
+          curl -fsS "${HELM_CHART_REPO_URL}/index.yaml" | grep -q "pertisk-kcni-${VERSION}.tgz"
           (cd dist && sha256sum "pertisk-kcni-${VERSION}.tgz" > "pertisk-kcni-${VERSION}.tgz.sha256")
 
-      - name: Create GitHub Release
+      - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.VERSION }}
-          TAG: ${{ steps.version.outputs.TAG }}
-          DIGEST: ${{ steps.image.outputs.DIGEST }}
+          VERSION: ${{ needs.test.outputs.VERSION }}
+          TAG: ${{ needs.test.outputs.TAG }}
+          DIGEST: ${{ needs.docker.outputs.DIGEST }}
         run: |
           set -euo pipefail
           CHART="dist/pertisk-kcni-${VERSION}.tgz"
+          test -f "$CHART"
+          if [ ! -f "${CHART}.sha256" ]; then
+            (cd dist && sha256sum "pertisk-kcni-${VERSION}.tgz" > "pertisk-kcni-${VERSION}.tgz.sha256")
+          fi
           {
             echo "## Artifacts"
             echo
@@ -148,3 +201,11 @@ jobs:
               --generate-notes \
               --target "$GITHUB_SHA"
           fi
+
+      - name: Summary
+        env:
+          VERSION: ${{ needs.test.outputs.VERSION }}
+        run: |
+          echo "## Helm chart" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Chart:** pertisk-kcni ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Image:** \`${IMAGE}:${VERSION}\`" >> "$GITHUB_STEP_SUMMARY"

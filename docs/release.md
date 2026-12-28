@@ -57,11 +57,11 @@ The registry requires pull authentication. Cluster installs need `imagePullSecre
 ## Package and upload the chart
 
 ```bash
-VERSION=0.1.0 make helm-package
-VERSION=0.1.0 make helm-publish
+make package-helm
+make release-helm
 ```
 
-`make helm-package` lints, templates, and writes `dist/pertisk-kcni-<version>.tgz`. `make helm-publish` uploads that package. Unauthenticated `POST /api/charts` must fail.
+`VERSION` defaults to `deploy/helm/pertisk-kcni/Chart.yaml` `version`. `make package-helm` (also `make helm-package`) lints, templates, and writes `dist/pertisk-kcni-<version>.tgz`. `make release-helm` (also `make helm-publish`) uploads that package. Packaging fails when `VERSION` does not match `Chart.yaml`, or when the version looks like a Kubernetes release such as `1.38.0`. Unauthenticated `POST /api/charts` must fail.
 
 Confirm:
 
@@ -77,7 +77,7 @@ helm repo update
 
 helm upgrade --install pertisk-kcni pertisk/pertisk-kcni \
   --namespace kube-system \
-  --version 0.1.0 \
+  --version 0.1.7 \
   --set k8sServiceHost=<api-host> \
   --set k8sServicePort=6443 \
   --set imagePullSecrets[0].name=pertisk-registry
@@ -89,22 +89,23 @@ Chart values, L2, dual-stack, CRD upgrade, and uninstall notes live in [deploy/h
 
 ## CI
 
-CI builds the runtime image on Linux and checks `pertisk-agent --version`.
+GitHub CI (`.github/workflows/ci.yml`) runs on pull requests and pushes to `main`. It lints the chart with `make helm-lint` and packages `dist/pertisk-kcni-<version>.tgz`. The image job still builds the runtime image and checks `pertisk-agent --version`.
 
-The Release workflow (`.github/workflows/release.yml`) runs on a pushed tag such as `0.2.0` or `v0.2.0`, or from **Run workflow** with a `version` input. It:
+Pertisk CI (`.pertisk-ci.yaml`) follows the same split as `pertisk-kos-scaler`: test and Helm lint, package the chart on `main`, and on a version tag push the multi-arch image and upload the chart.
 
-1. Logs in to the registry, builds `linux/amd64` and `linux/arm64`, and pushes the `<version>` and `latest` manifest lists. It runs `pertisk-agent --version` on each architecture and records the manifest-list digest.
-2. Packages the chart at the same version and uploads it to the chart repo.
-3. Creates the GitHub Release for the tag. Assets are `pertisk-kcni-<version>.tgz` and its `.sha256`. Notes list the image, digest, chart repo, and install command, followed by generated commit notes.
+The Release workflow (`.github/workflows/release.yml`) runs on a pushed tag such as `0.2.0` or `v0.2.0`, or from **Run workflow** with a `version` input. Jobs run in order:
 
-A rerun for an existing release replaces its notes and assets. A manual run with a tag that does not exist yet creates the tag at the run commit. A failed push, upload, or release step fails the job.
+1. **Test:** resolve the version, require it to match `Chart.yaml`, run userspace tests, and `make helm-lint`.
+2. **Docker:** log in to the registry, build `linux/amd64` and `linux/arm64`, and push the `<version>` and `latest` manifest lists. It runs `pertisk-agent --version` on each architecture and records the manifest-list digest.
+3. **Helm:** package the chart, upload it when `HELM_CHART_TOKEN` or `HELM_USER`/`HELM_PASSWORD` is set, and create the GitHub Release. Assets are `pertisk-kcni-<version>.tgz` and its `.sha256`. Notes list the image, digest, chart repo, and install command, followed by generated commit notes.
+
+A rerun for an existing release replaces its notes and assets. A failed test, push, upload, or release step fails the job. Always pass `--version` on install so Helm does not pick a stray chart version.
 
 Cut a release:
 
 ```bash
 # bump deploy/helm/pertisk-kcni/Chart.yaml version and appVersion first
-git tag 0.2.0
-git push origin 0.2.0
+make create-tag TAG=0.2.0
 gh run watch "$(gh run list --workflow Release --limit 1 --json databaseId -q '.[0].databaseId')"
 gh release view 0.2.0
 ```

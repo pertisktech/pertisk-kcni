@@ -1,10 +1,18 @@
-VERSION ?= 0.1.0
+CHART ?= deploy/helm/pertisk-kcni
+CHART_VERSION := $(shell awk '/^version:/{print $$2; exit}' $(CHART)/Chart.yaml)
+VERSION ?= $(CHART_VERSION)
 IMAGE ?= registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni
 DOCKER_BUILDER ?= pertisk-kcni-builder
 PLATFORM ?=
 IMAGE_PLATFORM_ARGS = $(if $(PLATFORM),--platform $(PLATFORM),)
+HELM_PACKAGE_DIR ?= dist
+HELM_CHART_REPO_URL ?= https://charts.tools.thaidevops.co
 
-.PHONY: build test build-ebpf image image-test image-push helm-package helm-publish kind-up kind-down fmt clippy lab-netns helm-lint lab-kind-helm lab-kind-hardening lab-kind-dual lab-kind-l2
+.PHONY: build test build-ebpf image image-test image-push \
+	helm-package package-helm helm-publish release-helm publish-helm helm-release \
+	kind-up kind-down fmt clippy lab-netns helm-lint \
+	lab-kind-helm lab-kind-hardening lab-kind-dual lab-kind-l2 \
+	create-tag delete-tag retag
 
 build:
 	cargo build --workspace --exclude pertisk-ebpf
@@ -39,11 +47,12 @@ image-test: image
 image-push:
 	VERSION=$(VERSION) IMAGE=$(IMAGE) PLATFORMS=$(if $(PLATFORM),$(PLATFORM),linux/amd64,linux/arm64) ./build/push-image.sh
 
-helm-package:
-	VERSION=$(VERSION) PACKAGE_ONLY=1 ./build/publish-helm-kcni.sh
+helm-package package-helm:
+	VERSION=$(VERSION) PACKAGE_ONLY=1 HELM_CHART_DIR=$(CHART) RELEASE_DIR=$(HELM_PACKAGE_DIR) ./build/publish-helm-kcni.sh
 
-helm-publish:
-	VERSION=$(VERSION) ./build/publish-helm-kcni.sh
+helm-publish release-helm publish-helm helm-release:
+	VERSION=$(VERSION) PACKAGE_ONLY=0 HELM_CHART_DIR=$(CHART) RELEASE_DIR=$(HELM_PACKAGE_DIR) \
+		HELM_CHART_REPO_URL=$(HELM_CHART_REPO_URL) ./build/publish-helm-kcni.sh
 
 kind-up:
 	kind create cluster --config deploy/kind/kind.yaml
@@ -93,7 +102,7 @@ helm-lint:
 	helm template pertisk-kcni deploy/helm/pertisk-kcni \
 		--namespace kube-system \
 		--set kubeProxyReplacement=true \
-		--set k8sServiceHost=pertisk-kcni-control-plane | grep -q 'registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:0.1.0'
+		--set k8sServiceHost=pertisk-kcni-control-plane | grep -q 'registry.tools.thaidevops.co/pertisk-tech/pertisk-kcni:$(CHART_VERSION)'
 	if helm template pertisk-kcni deploy/helm/pertisk-kcni \
 		--namespace kube-system \
 		--set kubeProxyReplacement=true >/dev/null; then \
@@ -112,6 +121,20 @@ lab-kind-dual:
 
 lab-kind-l2:
 	./scripts/lab-kind-l2.sh
+
+create-tag:
+ifndef TAG
+	$(error TAG is not set. Usage: make create-tag TAG=0.1.8)
+endif
+	git tag $(TAG)
+	git push origin $(TAG)
+
+delete-tag:
+ifndef TAG
+	$(error TAG is not set. Usage: make delete-tag TAG=0.1.8)
+endif
+	-git tag -d $(TAG)
+	-git push origin -d $(TAG)
 
 # Delete and recreate a tag (force update). Use after amending a release commit.
 # Usage: make retag TAG=v1.0.0

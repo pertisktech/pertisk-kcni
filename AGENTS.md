@@ -74,6 +74,6 @@ The endpoint map is capped at 16,384 entries, so ADD can fail even when IPAM has
 
 ## CI and release boundaries
 
-Pull requests run formatting, clippy with `-D warnings`, userspace tests/build, Helm render checks, an independent eBPF build, and a runtime-image entrypoint smoke test. Push CI is configured only for `main_disable` in `.github/workflows/ci.yml`.
+Pull requests and pushes to `main` run formatting, clippy with `-D warnings`, userspace tests/build, Helm render checks, chart packaging, an independent eBPF build, and a runtime-image entrypoint smoke test. Pertisk CI is `.pertisk-ci.yaml`.
 
-Release workflows build and publish the image and chart only from matching tags or manual dispatch. Image/chart publishing requires credentials and changes remote state; do not run `make image-push` or `make helm-publish` unless explicitly requested. Image publishing intentionally builds into the local Docker engine then pushes with Docker because BuildKit `--push` previously failed against the configured registry.
+Release workflows build and publish the image and chart only from matching tags or manual dispatch. The tag must match `deploy/helm/pertisk-kcni/Chart.yaml`. Image/chart publishing requires credentials and changes remote state; do not run `make image-push` or `make helm-publish` unless explicitly requested. Image publishing intentionally builds into the local Docker engine then pushes with Docker because BuildKit `--push` previously failed against the configured registry.

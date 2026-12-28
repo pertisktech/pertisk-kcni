@@ -1,0 +1,88 @@
+# Pertisk CI for image + Helm chart release. Tag pushes publish; branch
+# pushes lint, test, and package the chart. See docs/release.md.
+
+on:
+  push:
+    branches: [main, release/*]
+    tags: ["*.*.*", "v*.*.*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: linux
+    timeout_minutes: 60
+    steps:
+      - name: cargo test
+        run: cargo test --workspace --exclude pertisk-ebpf
+      - name: helm lint
+        run: make helm-lint
+
+  package-helm:
+    runs-on: linux
+    needs: [test]
+    timeout_minutes: 20
+    if:
+      event: push
+    steps:
+      - name: resolve chart version
+        run: |
+          set -euo pipefail
+          CHART_VERSION="$(awk '/^version:/{print $2; exit}' deploy/helm/pertisk-kcni/Chart.yaml)"
+          echo "CHART_VERSION=${CHART_VERSION}"
+          make package-helm VERSION="$CHART_VERSION"
+    artifacts:
+      - name: helm-chart
+        path: dist
+
+  release:
+    runs-on: docker
+    needs: [test]
+    timeout_minutes: 120
+    if:
+      tag: "*"
+      event: push
+    steps:
+      - name: resolve version
+        run: |
+          set -euo pipefail
+          VERSION="${CI_COMMIT_TAG:-${CI_COMMIT_REF_NAME:-${REF_NAME:-}}}"
+          VERSION="${VERSION#v}"
+          VERSION="${VERSION#refs/tags/}"
+          CHART_VERSION="$(awk '/^version:/{print $2; exit}' deploy/helm/pertisk-kcni/Chart.yaml)"
+          test -n "$VERSION"
+          if [ "$VERSION" != "$CHART_VERSION" ]; then
+            echo "tag $VERSION does not match Chart.yaml version $CHART_VERSION" >&2
+            exit 1
+          fi
+          echo "$VERSION" > /tmp/kcni-version
+
+      - name: docker login
+        run: |
+          set -euo pipefail
+          USERNAME="${REGISTRY_USER:-${HARBOR_USERNAME:-${CI_REGISTRY_USER:-}}}"
+          PASSWORD="${REGISTRY_PASSWORD:-${HARBOR_PASSWORD:-${CI_REGISTRY_PASSWORD:-}}}"
+          REGISTRY="${CONTAINER_REGISTRY:-${CI_REGISTRY:-registry.tools.thaidevops.co}}"
+          test -n "$USERNAME" || { echo "registry username is empty" >&2; exit 1; }
+          test -n "$PASSWORD" || { echo "registry password is empty" >&2; exit 1; }
+          echo "$PASSWORD" | docker login "$REGISTRY" -u "$USERNAME" --password-stdin
+
+      - name: build and push image
+        run: |
+          set -euo pipefail
+          VERSION="$(cat /tmp/kcni-version)"
+          make image-push VERSION="$VERSION" PLATFORMS=linux/amd64,linux/arm64
+
+      - name: package and publish helm chart
+        run: |
+          set -euo pipefail
+          VERSION="$(cat /tmp/kcni-version)"
+          make package-helm VERSION="$VERSION"
+          if [ -z "${HELM_CHART_TOKEN:-}" ] && { [ -z "${HELM_USER:-}" ] || [ -z "${HELM_PASSWORD:-}" ]; }; then
+            echo "Helm chart credentials unset; packaged chart only."
+            exit 0
+          fi
+          make release-helm VERSION="$VERSION"
+    artifacts:
+      - name: helm-chart
+        path: dist
